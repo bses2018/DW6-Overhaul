@@ -1,0 +1,96 @@
+# DW6 Overhaul core: ships as dinput8.dll next to DW6_WIN.exe.
+# The game imports DINPUT8.dll, so Windows loads this DLL from the game folder
+# first; it forwards DirectInput to the system copy and installs every hook.
+
+add_library(dw6overhaul SHARED
+  core/dllmain.cpp
+  core/log.cpp
+  core/pacing.cpp
+  core/crash.cpp
+  core/config.cpp
+  core/hooks.cpp
+  core/settings_api.cpp
+  game/loose_files.cpp
+  game/movies.cpp
+  game/controls.cpp
+  game/quality.cpp
+  game/shadow_stable.cpp
+  game/framerate.cpp
+  game/frame_interp.cpp
+  game/resolution.cpp
+  game/aspect.cpp
+  game/roster.cpp
+  game/weapon_names.cpp
+  game/voice_bank.cpp
+  game/unitlist_watch.cpp
+  game/ps2content.cpp
+  game/ps2maps.cpp
+  game/ps2battles.cpp
+  game/ps2hits.cpp
+  game/renbu_aura.cpp
+  game/renbu_musou.cpp
+  game/draw_distance.cpp
+  gfx/d3d9_hooks.cpp
+  gfx/overlay.cpp
+  gfx/debug_capture.cpp
+  gfx/prompt_glyphs.cpp
+  gfx/post_aa.cpp
+  gfx/movie_filter.cpp
+  gfx/texture_replace.cpp
+  input/dinput_proxy.cpp
+  input/virtual_pad.cpp
+  input/gamepad.cpp
+  input/script_input.cpp
+  input/xinput_bridge.cpp
+  exports.def
+)
+
+# Post-AA shaders, compiled with the Windows SDK's fxc into byte-array headers.
+file(GLOB FXC_CANDIDATES "C:/Program Files (x86)/Windows Kits/10/bin/10.*/x64")
+list(SORT FXC_CANDIDATES ORDER DESCENDING)
+find_program(FXC fxc PATHS "$ENV{WindowsSdkVerBinPath}/x64" ${FXC_CANDIDATES} REQUIRED)
+set(POST_AA_HLSL ${CMAKE_CURRENT_SOURCE_DIR}/gfx/shaders/post_aa.hlsl)
+set(SHADER_OUT ${CMAKE_CURRENT_BINARY_DIR}/shaders)
+add_custom_command(
+  OUTPUT ${SHADER_OUT}/post_aa_ps.h ${SHADER_OUT}/post_aa_vs.h
+  COMMAND ${CMAKE_COMMAND} -E make_directory ${SHADER_OUT}
+  COMMAND ${FXC} /nologo /O3 /T ps_3_0 /E PSMain /Vn kPostAaPS /Fh ${SHADER_OUT}/post_aa_ps.h ${POST_AA_HLSL}
+  COMMAND ${FXC} /nologo /T vs_3_0 /E VSMain /Vn kPostAaVS /Fh ${SHADER_OUT}/post_aa_vs.h ${POST_AA_HLSL}
+  DEPENDS ${POST_AA_HLSL}
+  COMMENT "Compiling post-AA shaders")
+target_sources(dw6overhaul PRIVATE ${SHADER_OUT}/post_aa_ps.h ${SHADER_OUT}/post_aa_vs.h)
+# SMAA 1x (post_aa = 2): three passes, reference SMAA.hlsl (MIT) in shaders/smaa.
+set(SMAA_HLSL ${CMAKE_CURRENT_SOURCE_DIR}/gfx/shaders/smaa_passes.hlsl)
+set(SMAA_HEADERS)
+foreach(pass Edge Blend Neighbor)
+  add_custom_command(
+    OUTPUT ${SHADER_OUT}/smaa_${pass}_ps.h ${SHADER_OUT}/smaa_${pass}_vs.h
+    COMMAND ${CMAKE_COMMAND} -E make_directory ${SHADER_OUT}
+    COMMAND ${FXC} /nologo /O3 /T ps_3_0 /E ${pass}PS /Vn kSmaa${pass}PS /Fh ${SHADER_OUT}/smaa_${pass}_ps.h ${SMAA_HLSL}
+    COMMAND ${FXC} /nologo /T vs_3_0 /E ${pass}VS /Vn kSmaa${pass}VS /Fh ${SHADER_OUT}/smaa_${pass}_vs.h ${SMAA_HLSL}
+    DEPENDS ${SMAA_HLSL} ${CMAKE_CURRENT_SOURCE_DIR}/gfx/shaders/smaa/SMAA.hlsl
+    COMMENT "Compiling SMAA ${pass} shaders")
+  list(APPEND SMAA_HEADERS ${SHADER_OUT}/smaa_${pass}_ps.h ${SHADER_OUT}/smaa_${pass}_vs.h)
+endforeach()
+target_sources(dw6overhaul PRIVATE ${SMAA_HEADERS})
+
+# FSR 1 movie upscaling shaders (gfx/movie_filter.cpp).
+set(MOVIE_FSR_HLSL ${CMAKE_CURRENT_SOURCE_DIR}/gfx/shaders/movie_fsr.hlsl)
+add_custom_command(
+  OUTPUT ${SHADER_OUT}/movie_fsr_vs.h ${SHADER_OUT}/movie_easu_ps.h ${SHADER_OUT}/movie_rcas_ps.h
+  COMMAND ${CMAKE_COMMAND} -E make_directory ${SHADER_OUT}
+  COMMAND ${FXC} /nologo /T vs_3_0 /E VSMain /Vn kMovieFsrVS /Fh ${SHADER_OUT}/movie_fsr_vs.h ${MOVIE_FSR_HLSL}
+  COMMAND ${FXC} /nologo /O3 /T ps_3_0 /E PSEasu /Vn kMovieEasuPS /Fh ${SHADER_OUT}/movie_easu_ps.h ${MOVIE_FSR_HLSL}
+  COMMAND ${FXC} /nologo /O3 /T ps_3_0 /E PSRcas /Vn kMovieRcasPS /Fh ${SHADER_OUT}/movie_rcas_ps.h ${MOVIE_FSR_HLSL}
+  DEPENDS ${MOVIE_FSR_HLSL}
+  COMMENT "Compiling FSR 1 movie shaders")
+target_sources(dw6overhaul PRIVATE ${SHADER_OUT}/movie_fsr_vs.h ${SHADER_OUT}/movie_easu_ps.h ${SHADER_OUT}/movie_rcas_ps.h)
+
+target_include_directories(dw6overhaul PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_SOURCE_DIR}/include ${SHADER_OUT})
+target_compile_definitions(dw6overhaul PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX DIRECTINPUT_VERSION=0x0800 _CRT_SECURE_NO_WARNINGS)
+target_compile_options(dw6overhaul PRIVATE /W4 /permissive- /utf-8)
+# Mid-function caves in ps2content.cpp do not save xmm registers: keep SSE out
+# of that file (see the note above its thunks).
+set_source_files_properties(game/ps2content.cpp game/ps2maps.cpp game/ps2battles.cpp game/ps2hits.cpp PROPERTIES COMPILE_OPTIONS "/arch:IA32")
+target_link_libraries(dw6overhaul PRIVATE minhook imgui SDL3::SDL3-static dxguid shlwapi winmm gdiplus)
+set_target_properties(dw6overhaul PROPERTIES OUTPUT_NAME dinput8)

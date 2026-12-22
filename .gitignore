@@ -1,0 +1,25 @@
+# Retail game data - never commit
+*.iso
+DW6 PC/
+extracted/
+# Build outputs
+build/
+out/
+*.obj
+*.pdb
+*.ilk
+__pycache__/
+.vs/
+build-*.log
+*.log
+# Third-party binaries (downloaded, not committed)
+external/realesrgan*/
+SS5FHD.zip
+# Agent worktrees
+.claude/worktrees/
+# The manager window's remembered fields (user paths)
+manager-settings.json
+
+# Release test copy of the game and save backups (local only)
+DW6 Test/
+save_backups/

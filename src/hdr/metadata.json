@@ -1,0 +1,14 @@
+{
+  "$schema": "https://clshortfuse.github.io/renodx/renodx-metadata-schema.json",
+  "id": "dynastywarriors6",
+  "title": "Dynasty Warriors 6",
+  "status": "beta",
+  "notes": [
+    "Settings come from the DW6 Overhaul in-game menu (dinput8.dll); the addon has no sliders of its own."
+  ],
+  "deploy": {
+    "architecture": [
+      "x86"
+    ]
+  }
+}

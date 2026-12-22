@@ -1,0 +1,4 @@
+[submodule "external/renodx"]
+	path = external/renodx
+	url = https://github.com/clshortfuse/renodx.git
+	ignore = dirty
