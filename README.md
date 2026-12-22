@@ -96,6 +96,18 @@ With HDR off, or Windows HDR off, the game runs its stock shaders. While the add
 - **Some PS2 events need the enemy to get somewhere first.** At Jie Ting on the Wei side, Sima Yi's rockslide only falls once Shu's main force (Jiang Wan, Chen Dao and others, arriving from the south at 13:00 or after Ma Su falls) marches into the pass by the boulder slopes. Defeat Liu Bei before they get there and the battle ends without it, as on the PS2.
 - **The frame rate.** DW6 runs its simulation at 60 updates a second. High frame rates come from Display > High frame rate in battle (on by default, "Match the display"), which keeps the game speed; leave the separate frame rate limit at Unlimited, because a limit below 60 slows the whole game down. Switching high frame rate on needs a game restart.
 
+## Antivirus and VirusTotal
+
+One engine on VirusTotal flags the 1.0.0 release zip; the others report it clean. It is a false positive, and it is common for DLL mods. The overhaul's `dinput8.dll` does what game mods have to do, and what heuristic scanners also look for in malware:
+
+- **It replaces a Windows DLL:** the game loads it by name instead of the system's DirectInput DLL.
+- **It patches the game in memory:** it hooks functions of `DW6_WIN.exe` (MinHook, Detours) and writes patches into the game's code.
+- **It reads controller and keyboard input.**
+
+Also, the manager sets one flag in `DW6_WIN.exe` (Large Address Aware), and the files are new and unsigned, so scanners have no history for them.
+
+Everything in `bin\` is built from the source in this repository; `bin\ffmpeg.exe` and `python\` are unmodified official builds, listed with their checksums in `SHA256SUMS.txt`. If your antivirus quarantines `dinput8.dll`, restore it and add the game folder as an exception, or build the DLL yourself (see Building below).
+
 ## Install by hand (only the DLL)
 
 `powershell -ExecutionPolicy Bypass -File tools\install.ps1 [-GameDir <path>] [-Uninstall]` copies `dinput8.dll` and the HDR add-on from a build into the game folder, and turns on controller navigation in ReShade's menu. It installs no PS2 content. Delete `dinput8.dll` to return to the stock game.
