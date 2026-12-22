@@ -215,7 +215,7 @@ Still open:
 2. A clean-machine test: a fresh PC install plus the ISO, no `--extracted`, on another Windows user or a VM. Run `--verify` against `tools/manifest.tsv`.
 3. Pin and ship one ffmpeg build, or accept the `encoder` class as size and structure checks. Do the same for an embeddable Python, since float maths in the fits depend on CPython/libm. (Done: both are pinned and bundled, §8.6; `encoder` sizes are notes.)
 4. The briefing GPU step and a scripted GPU movie upscale (254 and, if wanted, the other 62).
-5. The release layout (§8.6, built 2026-12-21): `bin\` with the DLL, the add-on and `dw6tex.exe`, plus the embeddable Python with Tk and the launchers.
+5. The release layout (§8.6, built 2026-12-21): `bin\` with the DLL and the add-on (`dw6tex.exe` is a separate download since 1.0.1), plus the embeddable Python with Tk and the launchers.
 
 ## 8. The manager (`tools/manager/`, phase 2)
 
@@ -340,7 +340,8 @@ DW6 Overhaul\
                              "dw6manager window" opens the window with a console that shows any error)
   python\                    CPython 3.12.10 embeddable (amd64) + _tkinter.pyd, tcl86t.dll, tk86t.dll, zlib1.dll,
                              Lib\tkinter, tcl\tcl8.6, tcl\tk8.6 (no demos), tcl\tcl8
-  bin\                       dinput8.dll, renodx-dynastywarriors6.addon32, dw6tex.exe, ffmpeg.exe (LGPL build)
+  bin\                       dinput8.dll, renodx-dynastywarriors6.addon32, ffmpeg.exe (LGPL build); dw6tex.exe
+                             only when the player puts it there (a separate download, next to the zip)
   tools\ docs\ README.md LICENSE THIRD_PARTY_NOTICES.md src\game\ps2maps_glyphs.inc   (git archive HEAD)
   licenses\                  Python-LICENSE.txt, Tcl-license.terms, Tk-license.terms, zlib-LICENSE.txt,
                              ffmpeg-LICENSE.txt (LGPL v3), GPL-3.0.txt, ffmpeg-SOURCE.txt
@@ -356,7 +357,7 @@ DW6 Overhaul\
 - **Version:** `tools/manager/version.py` (`VERSION`), the only place it is set: the zip name, the window title, `dw6manager --version` and the first line of `check`.
 
 **Cutting a release:**
-1. Build the binaries from the commit you release (README.md, "Building"): `dinput8.dll`, the add-on, `dw6tex.exe`. `make_release` takes them from this checkout's `build\`, else the main worktree's (`--build-dir` to choose), and warns when one is older than the last commit of its sources (15 minutes' slack).
+1. Build the binaries from the commit you release (README.md, "Building"): `dinput8.dll`, the add-on, `dw6tex.exe`. `make_release` takes them from this checkout's `build\`, else the main worktree's (`--build-dir` to choose), and warns when one is older than the last commit of its sources (15 minutes' slack). It stamps a version resource into each copy (`tools/release/versioninfo.py`, version from `tools/manager/version.py`) and writes `dw6tex.exe` next to the zip, to upload as its own release asset.
 2. Set `VERSION` in `tools/manager/version.py` and commit. `make_release` packages `HEAD` with `git archive`, so nothing untracked or ignored gets in (no `extracted\`, no game data, no logs); it refuses a tree with uncommitted tracked changes unless `--allow-dirty`.
 3. `python -I tools/release/make_release.py --out <dir> [--test-game "<game>" --test-ps2 <iso> --test-x360 <iso>]`. It downloads the embeddable package into `<dir>\_downloads` (or takes `--python-embed <zip>`), checks its sha256, assembles `<dir>\DW6 Overhaul\` and fails if any file names this machine's user (the user name, the home folder, the git identity) or, in a text file, the checkout's path. The linker's source paths inside `dinput8.dll` (the checkout path, no user name) are listed as notes. It writes `<dir>\DW6-Overhaul-<version>.zip`, `.zip.sha256` and `release.json` (commit, hashes, binaries).
 4. The self-test (skip with `--no-test`) unpacks the zip into `<dir>\_test unpacked\` (a path with a space) and runs everything on the packaged `python.exe` with the `PYTHON*` variables removed and `PATH` cut to the Windows folders: the interpreter (`sys.path` must stay inside the package), a Tk window, `dw6manager --version`, no `.dw6-release-staging` in the package (the marker that lets a rebuild delete its old folder sits next to it, in `<dir>\`), `bin\ffmpeg.exe` (runs, has what the converters use, and is the one the manager finds), the top level of every script build_all runs and of every manager module (an `ImportError` fails), every module imported anywhere under `tools\` (found with `ast`; the Ghidra scripts are exempt), `build_all --plan`, and the manager window (built, shown for 1.5 s, closed). With `--test-game` it also runs `check` and `plan` against that folder and compares the folder's listing (names, sizes, mtimes) before and after.

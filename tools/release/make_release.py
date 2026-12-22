@@ -32,11 +32,16 @@ ignored leaks in):
       DW6 Overhaul Manager.cmd   the window (python\\pythonw.exe tools\\manager\\dw6manager.py)
       dw6manager.cmd             the command line (python.exe; with no arguments: the help)
       python\\                    the embeddable CPython + tkinter, Tcl/Tk, zlib1.dll; python3XX._pth gains "Lib"
-      bin\\                       dinput8.dll, renodx-dynastywarriors6.addon32, dw6tex.exe, ffmpeg.exe
+      bin\\                       dinput8.dll, renodx-dynastywarriors6.addon32, ffmpeg.exe
       tools\\ docs\\ src\\game\\ps2maps_glyphs.inc README.md LICENSE THIRD_PARTY_NOTICES.md   (git HEAD)
       licenses\\                  Python, Tcl, Tk, zlib licence files; ffmpeg's LGPL v3 + GPL v3 texts and
                                  ffmpeg-SOURCE.txt (which build, its configuration, where its source is)
       SHA256SUMS.txt             every file of the package
+
+    dw6tex.exe goes NEXT TO the zip, not in it: a separate download on the GitHub release (not Nexus) for the "make the hi-res
+    textures on this PC" option (it goes in DW6 Overhaul\\bin\\). Few players need it, and as a small unsigned
+    console tool it drew 3 of the 4 antivirus hits on the 1.0.0 zip (distribution.md, "Antivirus"). Every binary
+    of ours (not ffmpeg) gets a version resource, stamped on the copy by tools/release/versioninfo.py.
 
 The self-test unpacks the zip into a folder with a space in its name and runs, with an environment cleared of
 PYTHON* variables and a PATH of only the Windows folders: the interpreter (sys.path inside the package), a Tk
@@ -69,6 +74,8 @@ TOOLS = os.path.dirname(HERE)
 REPO = os.path.dirname(TOOLS)
 sys.path.insert(0, os.path.join(TOOLS, 'manager'))
 from version import VERSION  # noqa: E402
+sys.path.insert(0, os.path.join(TOOLS, 'release'))   # python -I leaves the script's folder off sys.path
+import versioninfo  # noqa: E402
 
 EMBED_VERSION = '3.12.10'
 EMBED_URL = 'https://www.python.org/ftp/python/%s/python-%s-embed-amd64.zip' % (EMBED_VERSION, EMBED_VERSION)
@@ -97,11 +104,15 @@ STAGING_MARK = '.dw6-release-staging'
 GIT_PATHS = ['tools', 'docs', 'README.md', 'LICENSE', 'THIRD_PARTY_NOTICES.md',
              'src/game/ps2maps_glyphs.inc']   # build_all's maps.minimap compares its output with this file
 PRIVATE = ['docs/TODO.md']     # the author's test log: not in the release zip or the public repo (distribution.md 6.4)
-# name in bin\, path in the build folder, sources (for the "older than its sources" warning)
-BINARIES = [('dinput8.dll', 'x86/src/Release/dinput8.dll', ['src', 'include', 'CMakeLists.txt']),
+# name, path in the build folder, sources (for the "older than its sources" warning), version-resource
+# description, and whether it goes in the zip's bin\ (True) or next to the zip as a separate download (False)
+BINARIES = [('dinput8.dll', 'x86/src/Release/dinput8.dll', ['src', 'include', 'CMakeLists.txt'],
+             'DW6 Overhaul game mod (Dynasty Warriors 6 loads it as dinput8.dll)', True),
             ('renodx-dynastywarriors6.addon32', 'dist/renodx-dynastywarriors6.addon32',
-             ['src/hdr', 'include', 'tools/build_hdr_addon.ps1']),
-            ('dw6tex.exe', 'x86/Release/dw6tex.exe', ['tools/upscale/dw6tex.cpp'])]
+             ['src/hdr', 'include', 'tools/build_hdr_addon.ps1'], 'DW6 Overhaul HDR add-on for ReShade', True),
+            ('dw6tex.exe', 'x86/Release/dw6tex.exe', ['tools/upscale/dw6tex.cpp'],
+             'DW6 Overhaul texture tool (DXT decode and encode for the texture-upscale pipeline)', False)]
+BIN_COMMENTS = {'renodx-dynastywarriors6.addon32': 'Built on RenoDX (MIT License, Carlos Lopez Jr.)'}
 STALE_SLACK = 15 * 60        # a binary built just before the commit of its sources is not stale
 TK_DLLS = ['_tkinter.pyd', 'tcl86t.dll', 'tk86t.dll', 'zlib1.dll']      # zlib1.dll: tcl86t.dll imports it
 TCL_DIRS = ['tcl8.6', 'tk8.6', 'tcl8']        # not tix8.4.3, dde1.4, reg1.3, nmake, *.lib, *.sh
@@ -454,20 +465,27 @@ def bundle_ffmpeg(pkg, exe, lic, desc, allow_gpl):
             'download_sha256': desc['sha256'], 'url': desc.get('url'), 'commit': commit}
 
 
-def copy_binaries(pkg, build_dir):
+def copy_binaries(pkg, build_dir, out_dir):
+    """Copies the binaries into bin\\ (or next to the zip) and stamps the copies' version resource. Returns
+    (name, destination, bytes, sha256, built, stale) per binary, of the stamped copy."""
     d = os.path.join(pkg, 'bin')
     os.makedirs(d)
     out = []
-    for name, rel, sources in BINARIES:
+    for name, rel, sources, desc, in_zip in BINARIES:
         s = os.path.join(build_dir, *rel.split('/'))
         if not os.path.isfile(s):
             die('missing %s (build it: README.md, "Building"; dw6tex.exe is the CMake target dw6tex)' % s)
-        shutil.copy2(s, os.path.join(d, name))
+        dst = os.path.join(d if in_zip else out_dir, name)
+        shutil.copy2(s, dst)
+        try:
+            versioninfo.stamp(dst, desc, VERSION, BIN_COMMENTS.get(name))
+        except OSError as e:
+            die('version resource: %s' % e)
         built = os.path.getmtime(s)
         src_t = git('log', '-1', '--format=%ct', 'HEAD', '--', *sources)
         stale = bool(src_t) and built < int(src_t) - STALE_SLACK
-        out.append((name, s, os.path.getsize(s), sha256(s), time.strftime('%Y-%m-%d %H:%M', time.localtime(built)),
-                    stale))
+        out.append((name, dst, os.path.getsize(dst), sha256(dst),
+                    time.strftime('%Y-%m-%d %H:%M', time.localtime(built)), stale))
     return out
 
 
@@ -823,10 +841,12 @@ def main(argv=None):
     log('python\\: %s gains "Lib"; tkinter, Tcl/Tk (%s), %s' % (pth, ', '.join(TCL_DIRS), ', '.join(TK_DLLS)))
     write_licenses(pkg, py, tk_dir)
 
-    bins = copy_binaries(pkg, build_dir)
-    for name, s, size, h, built, stale in bins:
-        log('bin\\%-32s %9d  %s  built %s%s' % (name, size, h[:16], built,
-                                              '  WARNING: older than the last commit of its sources' if stale else ''))
+    bins = copy_binaries(pkg, build_dir, out)
+    for name, dst, size, h, built, stale in bins:
+        where = 'bin\\' if os.path.dirname(dst) == os.path.join(pkg, 'bin') else '(separate) '
+        log('%s%-32s %9d  %s  built %s, version resource %s%s'
+            % (where, name, size, h[:16], built, VERSION,
+               '  WARNING: older than the last commit of its sources' if stale else ''))
     ffrec = None
     if ff:
         ffrec = bundle_ffmpeg(pkg, *ff, a.allow_gpl)

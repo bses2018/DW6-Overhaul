@@ -78,7 +78,7 @@ dw6manager uninstall --game "C:\Games\DW6" [--components movies_x360] [--keep-wo
 | HD movies (Xbox 360) | The 192 cutscenes at 720p with 5.1 sound. | Xbox 360 disc |
 | PS2 movies | The 60 Musou-mode movies of the six PS2 characters and the Tong Gate movies. | PS2 disc (a full dual-layer .iso, or a folder with `LINKMOV0.BIN` and `LINKMOV1.BIN`) |
 | Hi-res textures (pack) | AI-upscaled textures from the download. The pack also holds the files made from PS2 data (PS2 textures, the hi-res PS2 art, one PS2 movie). Those are locked: they install only with a valid PS2 disc and the PS2 content. | The texture pack |
-| Hi-res textures (local) | The same textures made on your GPU (hours). | dw6tex.exe, Real-ESRGAN, the PS2 content |
+| Hi-res textures (local) | The same textures made on your GPU (hours). | dw6tex.exe (a separate download on the [GitHub releases page](https://github.com/bses2018/DW6-Overhaul/releases), into `bin\`), Real-ESRGAN, the PS2 content |
 
 ### HDR setup
 
@@ -98,7 +98,9 @@ With HDR off, or Windows HDR off, the game runs its stock shaders. While the add
 
 ## Antivirus and VirusTotal
 
-One engine on VirusTotal flags the 1.0.0 release zip; the others report it clean. It is a false positive, and it is common for DLL mods. The overhaul's `dinput8.dll` does what game mods have to do, and what heuristic scanners also look for in malware:
+One engine on VirusTotal flagged the 1.0.0 release zip, and Nexus Mods quarantined it for that. It is a false positive. Inside the zip, the overhaul's `dinput8.dll` was clean (0 of 69 engines); the hits were on `bin\dw6tex.exe` (3 of 69), a small console tool used only by the "make the hi-res textures on this PC" option, and on the HDR add-on (1 of 70). Since 1.0.1, `dw6tex.exe` is a separate download on the [GitHub releases page](https://github.com/bses2018/DW6-Overhaul/releases) instead of being in the zip, and every binary of ours carries a version resource (product name, description and version, under Properties > Details).
+
+What the overhaul does is what game mods have to do, and what heuristic scanners also look for in malware:
 
 - **It replaces a Windows DLL:** the game loads it by name instead of the system's DirectInput DLL.
 - **It patches the game in memory:** it hooks functions of `DW6_WIN.exe` (MinHook, Detours) and writes patches into the game's code.

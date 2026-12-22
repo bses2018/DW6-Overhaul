@@ -100,7 +100,7 @@ COMPONENTS = [
               default=False, default_if='pack', excludes=['textures_gpu'], size='up to 9.3 GB'),
     Component('textures_gpu', 'Hi-res textures (make them on this PC)',
               'Makes the hi-res textures and the hi-res PS2 art on your own graphics card with Real-ESRGAN, instead '
-              'of using the download. Takes hours. Needs dw6tex.exe and realesrgan-ncnn-vulkan, and for now the PS2 '
+              'of using the download. Takes hours. Needs dw6tex.exe (a separate download on the GitHub releases page, into bin\\) and realesrgan-ncnn-vulkan, and for now the PS2 '
               'content as well: the list of textures to make is read from the converted PS2 maps and characters. '
               'Without a PS2 disc, use the texture pack download: its PC textures install without one.',
               needs=['pc', 'ps2', 'gpu'], requires=['core', 'laa', 'ps2_content'], build=['textures', 'ui_hires'],

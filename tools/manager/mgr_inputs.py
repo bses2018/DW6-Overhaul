@@ -120,13 +120,16 @@ def check_pc(folder):
         return c.fail('DW6_WIN.exe is not a Windows program file')
     pe, ts, chars = h
     c.info.update(exe=exe, pe_offset=pe, laa=bool(chars & IMAGE_FILE_LARGE_ADDRESS_AWARE), timestamp=ts)
-    if ts != PE_TIMESTAMP:
-        return c.fail('unknown DW6_WIN.exe build (PE timestamp 0x%08X, expected 0x%08X)' % (ts, PE_TIMESTAMP),
-                      'The overhaul patches fixed addresses of one DW6_WIN.exe build (PE timestamp 0x%08X). '
-                      'Another build only gets the generic Direct3D 9 / DirectInput features, and the content '
-                      'converters cannot read it.' % PE_TIMESTAMP)
     digest = sha256_file(exe, {pe + 22: 0xFF & ~IMAGE_FILE_LARGE_ADDRESS_AWARE})
     c.info['exe_sha256_masked'] = digest
+    if ts != PE_TIMESTAMP:
+        # size and hash in the message itself: a screenshot of it is then enough to identify the build
+        return c.fail('unknown DW6_WIN.exe build (PE timestamp 0x%08X, expected 0x%08X; %d bytes, SHA-256 %s)'
+                      % (ts, PE_TIMESTAMP, os.path.getsize(exe), digest),
+                      'The overhaul patches fixed addresses of one DW6_WIN.exe build (PE timestamp 0x%08X). '
+                      'Another build only gets the generic Direct3D 9 / DirectInput features, and the content '
+                      'converters cannot read it. Please report this line, and where your copy of the game came '
+                      'from, on the mod page.' % PE_TIMESTAMP)
     if digest != PC_EXE_SHA256:
         c.warnings.append('DW6_WIN.exe has the right build stamp but other bytes than the tested exe '
                           '(sha256 with the LAA bit cleared %s...): patched by another tool?' % digest[:16])
@@ -372,8 +375,9 @@ def check_gpu():
     tex, esr = gpu_tools()
     c.info.update(dw6tex=tex, esrgan=esr)
     if not tex:
-        return c.fail('dw6tex.exe not found (%s, or a checkout\'s build\\x86\\Release after `cmake --build build/x86 '
-                      '--config Release --target dw6tex`, or set DW6TEX)' % os.path.join(REPO, 'bin', 'dw6tex.exe'))
+        return c.fail('dw6tex.exe not found: download it from %s (a separate file, not in the zip) and put it in '
+                      '%s, or build it in a checkout (`cmake --build build/x86 --config '
+                      'Release --target dw6tex`), or set DW6TEX' % ('https://github.com/bses2018/DW6-Overhaul/releases', os.path.join(REPO, 'bin')))
     if not esr:
         return c.fail('realesrgan-ncnn-vulkan.exe not found: unpack realesrgan-ncnn-vulkan (with its models folder) '
                       'into %s, or set DW6_ESRGAN; see docs/re/texture_upscale.md'
