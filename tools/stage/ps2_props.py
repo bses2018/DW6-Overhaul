@@ -368,8 +368,7 @@ def texture_blob(bank, i, scale):
     key = hashlib.md5(repr((w, h, px, nw, nh, wu, wv, SPEC_ALPHA, 1)).encode()).hexdigest()
     fn = os.path.join(CACHE, 'tex', key + '.bin')
     if os.path.exists(fn):
-        with open(fn, 'rb') as f:
-            return f.read()
+        return PR.read_cache(fn, binary=True)
     src = [(r, g, b, SPEC_ALPHA if a >= 0x80 else a) for r, g, b, a in px]
     out = upscale(w, h, src, nw, nh, wu, wv) if (nw, nh) != (w, h) else src
     levels = T.mip_chain(nw, nh, out, 128)
@@ -397,8 +396,7 @@ def type_table():
     Counter of (H present, C present) over every stock part (cached)."""
     fn = os.path.join(CACHE, 'types3.json')
     if os.path.exists(fn):
-        with open(fn) as f:
-            d = json.load(f)
+        d = PR.read_json_cache(fn)
         votes = {tuple(json.loads(k)): collections.Counter({int(t): n for t, n in v.items()}) for k, v in d['votes'].items()}
         combos = {int(t): collections.Counter({tuple(json.loads(c)): n for c, n in v.items()}) for t, v in d['combos'].items()}
         return votes, combos
@@ -417,8 +415,7 @@ def type_table():
     for k in PR.BASE:
         pm = PR.PS2Map(k)
         st = PR.stage(k)
-        with open(os.path.join(PR.CACHE, 'pairs%02d.json' % k)) as f:
-            rec = json.load(f)
+        rec = PR.read_json_cache(os.path.join(PR.CACHE, 'pairs%02d.json' % k))
         for p in rec['pairs']:
             g = pm.groups[p['g']]
             if p['rotbad'] or len(g['mem']) != 1:
@@ -838,8 +835,7 @@ def texlink_pc():
         st = PR.stage(k)
         bank = Bank(k)
         p, recs, offs = ps2_geom.model_table(k)
-        with open(os.path.join(PR.CACHE, 'pairs%02d.json' % k)) as f:
-            rec = json.load(f)
+        rec = PR.read_json_cache(os.path.join(PR.CACHE, 'pairs%02d.json' % k))
         pcg, seen = None, set()
         for pr in rec['pairs']:
             g = pm.groups[pr['g']]
@@ -898,8 +894,7 @@ def cmd_crosscheck(ks):
         pm.p3 = ps2_geom.model_table(k)
         bank = Bank(k)
         st = PR.stage(k)
-        with open(os.path.join(PR.CACHE, 'pairs%02d.json' % k)) as f:
-            rec = json.load(f)
+        rec = PR.read_json_cache(os.path.join(PR.CACHE, 'pairs%02d.json' % k))
         seen = set()
         for pr in rec['pairs']:
             g = pm.groups[pr['g']]

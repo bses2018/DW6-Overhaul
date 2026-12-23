@@ -143,7 +143,7 @@ For 0x74EB74 / 0x74EB8C / 0x74EBA8 / 0x715660 / water / far there is no PS2 coun
 | 0x54A13C | `8B 58 10 0F 5A C8` | FUN_00549ef0: float pair per map `[esp+ebx*8+0x9C/0xA0]` | X-PAIR: ebx → donor [low; meaning of the pair not traced] |
 | 0x54123E | `8D 04 80 8D 34 C3 6B F6 2B 03 F7` | gimmickpac reader 1 (FUN_00541230): record (k + map·40)·0x2B in the loaded object | X-GIM1: DLL buffer |
 | 0x541399 | `8D 34 D0 6B F6 2B 03 F7` | reader 2 (FUN_00541350), edx = map·5 | X-GIM2: DLL buffer |
-| 0x4902BB | `C6 84 3E 18 80 02 00 01` | byte stage+0x28018+map; for 24-28 it lands in the dword array at +0x28030 | X-STAGEBYTE: index 22 [med] |
+| 0x4902BB | `C6 84 3E 18 80 02 00 01` | `byte [stage+0x28018+map] = 1`, but +0x28018 is a two-entry per-viewport array: stock maps 2-22 already write past it (12-16 into viewport 0's 5-slot cache at +0x28024, 17-21 into its "touched" bytes at +0x28029); 24-28 would reach the dword array at +0x28030 | X-STAGEBYTE: write only for maps 0-1 (since 1.0.2; was index 22). engine_fixes.cpp applies the same rule when ps2maps is off |
 
 **gimmickpac.** This answers the data agent's question.
 - **Loading.** Archive entry **0x11** (`common/gimmickpac.bin`) is loaded by FUN_00541180 through FUN_00520e20 (`push 0x11`). The loader copies exactly 0x17 sub-files (`lea ebx,[edi+0x17]` at 0x5411D0) of 0x6B8 bytes to object+0. The object continues with bitmasks at +0x9A88 / +0x9A8C.

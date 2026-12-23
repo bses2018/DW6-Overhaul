@@ -30,6 +30,8 @@ add_library(dw6overhaul SHARED
   game/renbu_aura.cpp
   game/renbu_musou.cpp
   game/draw_distance.cpp
+  game/engine_fixes.cpp
+  game/loading.cpp
   gfx/d3d9_hooks.cpp
   gfx/overlay.cpp
   gfx/debug_capture.cpp

@@ -140,7 +140,7 @@ def check_pc(folder):
         if os.path.getsize(p) != size:
             c.warnings.append('%s is %d bytes, the tested release has %d' % (n, os.path.getsize(p), size))
     c.info['dinput8_present'] = os.path.isfile(os.path.join(folder, 'dinput8.dll'))
-    c.info['reshade_present'] = os.path.isfile(os.path.join(folder, 'd3d9.dll'))
+    c.info['reshade_present'] = reshade_present(folder)
     c.info['mods_present'] = os.path.isdir(os.path.join(folder, 'mods'))
     c.info['exe_match'] = digest == PC_EXE_SHA256
     return c.good('DW6_WIN.exe: %s (PE timestamp 0x%08X%s)%s' % (
@@ -383,6 +383,15 @@ def check_gpu():
                       'into %s, or set DW6_ESRGAN; see docs/re/texture_upscale.md'
                       % os.path.join(REPO, 'external', 'realesrgan'))
     return c.good('dw6tex.exe + Real-ESRGAN found (the run takes hours on a modern GPU)')
+
+
+RESHADE_URL = 'https://reshade.me/#download'
+
+
+def reshade_present(folder):
+    """ReShade for Direct3D 9 sits in the game folder as d3d9.dll (its add-on and regular builds cannot be told
+    apart by the file: both have the add-on code, the regular one loads fewer add-ons)."""
+    return bool(folder) and os.path.isfile(os.path.join(folder, 'd3d9.dll'))
 
 
 def check_fonts():

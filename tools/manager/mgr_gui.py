@@ -10,11 +10,13 @@ import shutil
 import sys
 import threading
 import time
+import webbrowser
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 if HERE not in sys.path:
     sys.path.insert(0, HERE)
 import mgr_components as C   # noqa: E402
+import mgr_inputs as I       # noqa: E402
 import mgr_install as M      # noqa: E402
 from version import VERSION  # noqa: E402
 
@@ -137,8 +139,15 @@ class App:
             d = tk.Label(self.comp_frame, text=c.desc + (' [%s]' % extra if extra else ''), justify='left',
                          anchor='w', wraplength=960)
             d.grid(row=3 * i + 1, column=0, sticky='w', padx=28)
-            why = tk.Label(self.comp_frame, text='', fg=RED, anchor='w', justify='left')
-            why.grid(row=3 * i + 2, column=0, sticky='w', padx=28)
+            row = ttk.Frame(self.comp_frame)
+            row.grid(row=3 * i + 2, column=0, sticky='w', padx=28)
+            why = tk.Label(row, text='', fg=RED, anchor='w', justify='left')
+            why.pack(side='left')
+            if c.id == 'hdr':      # ReShade is not ours to ship: say whether it is there, and link its download
+                ttk.Button(row, text='Get ReShade with full add-on support (reshade.me)',
+                           command=self.open_reshade).pack(side='left', padx=(0, 8))
+                self.reshade_label = tk.Label(row, text='', fg=GREY, anchor='w')
+                self.reshade_label.pack(side='left')
             self.comp_widgets[c.id] = (cb, d, why)
 
         bar = ttk.Frame(r)
@@ -182,6 +191,24 @@ class App:
         d = {k: self.vars[k].get() for k in self.vars}
         d['components'] = [cid for cid, var in self.comp_vars.items() if var.get()]
         save_settings(d)
+
+    def open_reshade(self):
+        webbrowser.open(I.RESHADE_URL)
+        self.write('opened %s: download "ReShade with full add-on support", run it, choose DW6_WIN.exe and '
+                   'Direct3D 9 (no effect packages needed), then press Install here' % I.RESHADE_URL)
+
+    def reshade_missing(self):
+        return bool(self.vars['game'].get().strip()) and not I.reshade_present(self.vars['game'].get().strip())
+
+    def show_reshade(self):
+        game = self.vars['game'].get().strip()
+        if not game or not os.path.isfile(os.path.join(game, 'DW6_WIN.exe')):
+            self.reshade_label.configure(text='', fg=GREY)
+        elif self.reshade_missing():
+            self.reshade_label.configure(text='ReShade is not installed in the game folder yet (needed for HDR).',
+                                         fg=AMBER)
+        else:
+            self.reshade_label.configure(text='ReShade found in the game folder (d3d9.dll).', fg=GREEN)
 
     def browse(self, key, kind):
         cur = self.vars[key].get()
@@ -252,6 +279,7 @@ class App:
             ids = C.defaults(have)
         self._last_have = have
         self.apply_selection(ids, have)
+        self.show_reshade()
         if self.vars['game'].get():
             gb = free_gb(self.vars['game'].get())
             done = M.Manager(self.options()).installed() if inp.pc.ok else set()
@@ -289,6 +317,11 @@ class App:
             ids -= {cid} | set(C.dependents(cid))
         self.apply_selection(sorted(ids), have)
         self.remember()
+        if cid == 'hdr' and self.comp_vars['hdr'].get() and self.reshade_missing():
+            if messagebox.askyesno('DW6 Overhaul', 'The HDR add-on is installed by the manager, but it runs inside '
+                                   'ReShade, which comes from its own site.\n\nOpen the ReShade download page now? '
+                                   'Pick "ReShade with full add-on support", choose DW6_WIN.exe and Direct3D 9.'):
+                self.open_reshade()
 
     # ------------------------------------------------------------------------------------------ jobs
     def run_job(self, name, fn):
@@ -330,6 +363,17 @@ class App:
             messagebox.showwarning('DW6 Overhaul', 'Some ticked components cannot be installed:\n\n' +
                                    '\n'.join('%s: %s' % (C.BY_ID[c].title, w) for c, w in bad.items()))
             return
+        if 'hdr' in sel and self.reshade_missing():
+            a = messagebox.askyesnocancel('DW6 Overhaul', 'ReShade is not installed in the game folder yet. The HDR '
+                                          'add-on needs ReShade with full add-on support.\n\nYes: open the ReShade '
+                                          'download page now. Install it (choose DW6_WIN.exe and Direct3D 9), then '
+                                          'press Install here again.\n\nNo: install without it. The add-on is copied '
+                                          'and the game runs in SDR until ReShade is installed.')
+            if a is None:
+                return
+            if a:
+                self.open_reshade()
+                return
         n = M.Manager(o).step_count(sel)
         self.progress_total = n + 1
         if not messagebox.askyesno('DW6 Overhaul', 'Install %d component(s) into\n%s?\n\n%s\n\nThe converters run '

@@ -3,6 +3,7 @@
 #include <MinHook.h>
 
 #include <cstring>
+#include <map>
 #include <mutex>
 #include <set>
 
@@ -12,6 +13,7 @@ namespace dw6::hooks {
 namespace {
 std::mutex g_mutex;
 std::set<void*> g_hooked_targets;
+std::map<void**, void*> g_target_of;  // original-pointer variable -> the target its trampoline runs
 bool g_init = false;
 }  // namespace
 
@@ -36,14 +38,31 @@ bool Detour(void* target, void* detour, void** original, const char* name) {
   if (!Init()) return false;
   std::lock_guard lock(g_mutex);
   if (g_hooked_targets.count(target)) return true;
-  MH_STATUS s = MH_CreateHook(target, detour, original);
+  // One original pointer serves one target. A second device can have another vtable (DW6 makes a probe device
+  // first, then the real one with D3DCREATE_MULTITHREADED, whose SetSamplerState/SetTexture/SetPixelShader are
+  // locking wrappers that call the probe device's functions). Hooking both under one original sent the wrapper's
+  // inner call back into our hook and on into the wrapper again, until the stack ran out (no ReShade only: with
+  // it both devices share ReShade's vtable). So the newest target takes the hook over, and the old one is removed.
+  void* previous = nullptr;
+  if (const auto it = g_target_of.find(original); original && it != g_target_of.end()) previous = it->second;
+  void* trampoline = nullptr;
+  MH_STATUS s = MH_CreateHook(target, detour, &trampoline);
   if (s == MH_OK) s = MH_EnableHook(target);
   if (s != MH_OK) {
     LOG("hooks: failed to hook %s at %p (%s)", name, target, MH_StatusToString(s));
     return false;
   }
+  if (original) *original = trampoline;  // the old trampoline stays valid until the old hook is removed below
   g_hooked_targets.insert(target);
-  LOG("hooks: %s hooked at %p", name, target);
+  if (original) g_target_of[original] = target;
+  if (previous) {
+    MH_DisableHook(previous);
+    MH_RemoveHook(previous);
+    g_hooked_targets.erase(previous);
+    LOG("hooks: %s hooked at %p (moved from %p: a new object with another vtable)", name, target, previous);
+  } else {
+    LOG("hooks: %s hooked at %p", name, target);
+  }
   return true;
 }
 

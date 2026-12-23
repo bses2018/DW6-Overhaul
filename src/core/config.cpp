@@ -90,6 +90,8 @@ const Field kFields[] = {
     // High refresh rate (docs/re/framerate.md 11): 0 stock 60 fps, 1 match the display, 61.. = that cap.
     // Off by default; switching it on needs a restart (the blend hooks are installed at start).
     U(high_refresh, "Display", 1, 0, 1000),
+    // Fast loading (game/loading.cpp), live: 0 stock, 1 the loader skips its pause after each 1 MB read.
+    U(fast_loading, "Loading", 1, 0, 1),
 };
 #undef U
 #undef F

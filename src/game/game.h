@@ -124,6 +124,13 @@ void InstallRenbuMusou();
 // Draw distance / LOD ([Quality] draw_distance, crowd_detail, fog_scale; draw_distance.cpp).
 void InstallDrawDistance();
 
+// Stock engine bug fixes adopted from SM5MOD (engine_fixes.cpp, docs/re/sm5mod_review.md). Runs last: it
+// leaves sites another installer already patched alone.
+void InstallEngineFixes();
+
+// Fast loading ([Loading] fast_loading) and load-time logging (loading.cpp).
+void InstallLoadingPatches();
+
 struct DisplayMode {
   uint32_t width, height;  // back buffer
   uint32_t view_height;    // 16:9 viewport inside the back buffer (letterboxed)

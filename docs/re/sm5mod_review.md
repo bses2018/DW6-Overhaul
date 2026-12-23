@@ -128,6 +128,8 @@ What it is:
 
 ## 5. Ranked shortlist: what to adopt first
 
+**Adopted (2026-12-22, `src/game/engine_fixes.cpp`, in-game test pending):** area seg4 20 -> 24, SlotB skip-null, the stage-byte guard (merged into X-STAGEBYTE; engine_fixes.cpp when ps2maps is off), the camp guard (4a) and the six grid clamps. All stock area files were checked: seg4 is 24 bytes (entries 20-23 = 0x80) and ends the file. The camp-type table at 0x74F380 has 7 entries (then a pointer), so "type >= 7" is out of range. The grid and camp guards log when they fire. Not adopted yet: the empty-base spawn row (4b).
+
 1. **Area seg4 20 → 24** (0x429DDD, 1 byte). Fixes a real data loss on **our** Jie Ting (map 28: seg4 entries 20-21 dropped). The 24-entry destination and every reader's `< 0x18` bound are proven.
 2. **SlotB skip-null** (0x495C6E, 6 bytes). Stops one bad caster from wiping the rest of the stage shadows that frame. It is more likely with our raised caster caps.
 3. **Dynamic VB/IB lock flags** (FUN_00623910 + 0x62F347). Targets the 3.6-4.2 ms/frame `d3d lock` wait we measured ourselves (framerate.md:925). Ship it behind an ini switch: confirm the effect VB is DYNAMIC and log the lock callers first.

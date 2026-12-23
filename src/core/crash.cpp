@@ -82,7 +82,12 @@ LONG CALLBACK Handler(EXCEPTION_POINTERS* ep) {
 }  // namespace
 
 void Install() {
-  if (AddVectoredExceptionHandler(1, Handler)) LOG("crash: fault logger installed");
+  // Install runs on the game's main thread (DllMain). A stack overflow there leaves the handler no stack to log
+  // with, and the process dies with no crash line (seen: a fault in __alloca_probe, 2026-12-22). Keep 64 KB back.
+  ULONG guarantee = 64 * 1024;
+  const bool reserved = SetThreadStackGuarantee(&guarantee) != 0;
+  if (AddVectoredExceptionHandler(1, Handler))
+    LOG("crash: fault logger installed%s", reserved ? " (64 KB kept for a stack overflow)" : "");
 }
 
 }  // namespace dw6::crash

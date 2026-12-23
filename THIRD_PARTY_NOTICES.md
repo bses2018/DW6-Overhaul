@@ -55,6 +55,40 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
+## SM5MOD (wxhwz)
+
+- Source: <https://github.com/wxhwz/sm5mod> (`src/fixes/fix_engine.c`, `src/addr/profiles/profile_en.c`).
+- Used in: `src/game/engine_fixes.cpp`, `src/game/loading.cpp` (the loader pause, their F3) and the X-STAGEBYTE rule in `src/game/ps2maps.cpp` (docs/re/sm5mod_review.md).
+- What was taken: the engine defects, their addresses and byte signatures, and the clamp logic of the
+  world-to-grid converters. Each site was re-checked on our exe; the code was rewritten for this DLL (MSVC
+  inline assembly); their DLL is not shipped or loaded.
+
+The licence file of that repository, verbatim:
+
+```text
+MIT License
+
+Copyright (c) 2026 wxhwz
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
 ## MinHook
 
 - Source: <https://github.com/TsudaKageyu/minhook>, tag v1.3.4 (CMake FetchContent, `CMakeLists.txt`);

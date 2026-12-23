@@ -150,6 +150,11 @@ class Inputs:
             out.append('Texture pack: NO   ' + self.pack_error)
         out.append('Overhaul DLL: %s' % (self.bin or 'NOT FOUND (bin\\dinput8.dll or build\\x86\\src\\Release)'))
         out.append('HDR add-on: %s' % (self.addon or 'NOT FOUND (bin\\ or build\\dist)'))
+        if self.pc.ok:
+            out.append('ReShade: %s' % ('OK   d3d9.dll in the game folder' if self.pc.info.get('reshade_present') else
+                                        'NO   not in the game folder: the HDR add-on needs ReShade with full add-on '
+                                        'support (Direct3D 9), from %s. The game runs without it, in SDR.'
+                                        % I.RESHADE_URL))
         return out
 
 
@@ -753,6 +758,10 @@ class Manager:
         self.log('installed: %s' % ', '.join('%s %d' % kv for kv in sorted(counts.items())) if counts else 'installed')
         self.log('uninstall record: %s' % st.path)
         rc = 1 if counts.get('damaged') or self.cancelled else 0
+        if 'hdr' in sel and not I.reshade_present(self.o.game):
+            self.log('note: the HDR add-on is installed, ReShade is not: get ReShade with full add-on support from '
+                     '%s (choose DW6_WIN.exe and Direct3D 9), then press Install again so its menu follows the '
+                     'controller. Until then the game runs in SDR.' % I.RESHADE_URL)
         if rc == 0 and not self.o.keep_work:
             self.cleanup_after_install(st)
         elif rc:

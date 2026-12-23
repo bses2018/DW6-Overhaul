@@ -39,12 +39,13 @@ COMPONENTS = [
               'the loader that reads everything under mods\\. All of it is switched in the in-game menu '
               '(L3+R3 or F10). The game\'s own dinput8.dll, if any, is backed up.',
               needs=['pc', 'bin'], required=True, size='3 MB'),
-    Component('hdr', 'HDR add-on (RenoDX)',
-              'HDR output with peak brightness and paper white settings in the overhaul menu. Needs ReShade '
-              'with full add-on support (Direct3D 9, installed as d3d9.dll; not included, get it from '
-              'reshade.me) and Windows HDR switched on. Without ReShade the file does nothing. When ReShade is '
-              'installed, its menu is also set to follow the controller (GamepadNavigation=1) and its first-run '
-              'tutorial banner is skipped (TutorialProgress=4).',
+    Component('hdr', 'HDR (RenoDX add-on + ReShade)',
+              'HDR output with peak brightness and paper white settings in the overhaul menu. The manager '
+              'installs the add-on; ReShade itself is a free download from its own site: the button below opens '
+              'it. Pick "ReShade with full add-on support", run its setup, choose DW6_WIN.exe and Direct3D 9 '
+              '(no effect packages are needed). Install ReShade before pressing Install here, so its menu is also '
+              'set to follow the controller and its first-run banner is skipped. Needs Windows HDR switched on. '
+              'Without ReShade the game runs normally, in SDR.',
               needs=['pc', 'addon'], requires=['core'], size='1 MB',
               ini=[(f, 'INPUT', 'GamepadNavigation', '1') for f in ('ReShade.ini', 'ReShade2.ini')] +
                   # skip ReShade's first-run tutorial: its banner stays on screen until its menu is opened once

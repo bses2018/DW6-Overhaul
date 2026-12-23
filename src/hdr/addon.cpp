@@ -177,6 +177,20 @@ renodx::utils::settings::Settings settings = {
         .on_change_value = [](float, float v) { Forward("high_refresh", kHighRefresh[static_cast<int>(v)]); },
     }),
     MakeSetting({
+        .key = "ov_fast_loading",
+        .value_type = renodx::utils::settings::SettingValueType::INTEGER,
+        .default_value = 1.f,
+        .can_reset = false,
+        .label = "Fast loading",
+        .section = "Display",
+        .tooltip = "Shorter loading. The game's loader pauses after every 1 MB it reads (up to 50 ms each,\n"
+                   "meant for the slow DVD drives of 2008); On skips that pause. Off: as shipped.\n"
+                   "Applies at once, from the next thing the game loads.",
+        .labels = {"Off (stock)", "On"},
+        .is_enabled = [] { return !OverhaulMissing(); },
+        .on_change_value = [](float, float v) { Forward("fast_loading", v); },
+    }),
+    MakeSetting({
         .key = "ov_fov_scale",
         .value_type = renodx::utils::settings::SettingValueType::FLOAT,
         .default_value = 1.f,
@@ -621,6 +635,7 @@ void PullOverhaulSettings() {
         idx = i;
     set("ov_high_refresh", static_cast<float>(idx));
   }
+  if (OverhaulHas(o, DW6OV_FIELD_END(fast_loading))) set("ov_fast_loading", static_cast<float>(o->fast_loading));
 }
 
 void RefreshDisplayState(HWND hwnd) {

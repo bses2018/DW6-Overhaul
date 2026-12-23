@@ -14,6 +14,7 @@ Nothing from KOEI's games is included. The overhaul ships its own code and conve
 | Frame rate | Battles at your display's refresh rate (120, 144, 240 Hz and up) at normal game speed: the game still updates 60 times a second, and the camera, officers, horses and soldiers are blended between updates. Menus and movies stay at 60. |
 | HDR | RenoDX-based HDR with peak brightness, paper white and highlight settings (needs ReShade, see below). |
 | Controllers | Xbox 360/One/Series, DualShock 4, DualSense, Switch Pro and most others through SDL3: up to 4 pads, hot-plug, rumble, no rebinding. Console button layout by default. Menu prompts show PlayStation, Xbox, Switch or keyboard icons to match the device you used last. |
+| Loading and stability | **Fast loading** (on by default): the game's archive reader no longer pauses after every 1 MB it reads, so stages and menus load in a fraction of the time. Engine fixes: stages with more than 20 areas are read in full, a shadow caster without a model no longer stops the shadows of the rest of the stage, and out-of-range camp and map coordinates are guarded instead of read past the tables. |
 | Gameplay options | Renbu overhaul (Renbu stays at your unlocked maximum, toggle), Musou-full glow on or off, the enraged aura during Tome attacks, and more. |
 | PS2 content | Zhang He, Cao Pi, Taishi Ci, Ling Tong, Ma Chao and Yue Ying with their PS2 movesets and weapons, available from the start as on the PS2 (without the PS2 content they are unlocked the PC way, as in the stock game). Their six Musou modes with story text, art, banners and movies. The five PS2 maps (Jiang Dong, He Bei, Tong Gate, Ru Xu Kou, Jie Ting). The seven PS2 battles on existing maps. The PS2 dialogue at the shared stages. The 24-battle Free Mode. The PS2 voices and battle music. |
 | Movies | The Xbox 360 versions of the cutscenes (1280x720, higher bitrate, 5.1 sound) from your 360 disc. |
@@ -82,7 +83,7 @@ dw6manager uninstall --game "C:\Games\DW6" [--components movies_x360] [--keep-wo
 
 ### HDR setup
 
-1. Install [ReShade](https://reshade.me) **with full add-on support**: point it at `DW6_WIN.exe`, choose **Direct3D 9** (it installs as `d3d9.dll`), and skip the effect packages. Install ReShade before the overhaul, or run the manager's Install again afterwards: the HDR add-on component then also sets ReShade's menu to follow the controller and skips ReShade's first-run tutorial banner.
+1. Install [ReShade](https://reshade.me) **with full add-on support**: point it at `DW6_WIN.exe`, choose **Direct3D 9** (it installs as `d3d9.dll`), and skip the effect packages (the manager's HDR component has a button that opens the download page). The game also runs without ReShade, in SDR. Install ReShade before the overhaul, or run the manager's Install again afterwards: the HDR add-on component then also sets ReShade's menu to follow the controller and skips ReShade's first-run tutorial banner.
 2. Turn on **Use HDR** in the Windows display settings.
 3. In the overhaul menu (**L3+R3** or **F10**), switch **HDR** on, set **Peak brightness** to your display's peak (for example from the Windows HDR Calibration app) and **Paper white** to taste (203 nits is the reference).
 
@@ -182,6 +183,7 @@ The first run of `build_hdr_addon.ps1` fetches RenoDX's submodules and installs 
 ## Credits
 
 - **DW6_ARFix** (MIT), by TLin-Y: the aspect-ratio and field-of-view approach. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for the licence.
+- **SM5MOD** (MIT), by wxhwz: the engine fixes and the loader pause behind fast loading. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for the licence.
 - **Courgette** (Sorkin Type Co) and **Varela Round** (The Varela Round Project Authors), SIL Open Font License 1.1: shipped in `tools/fonts` with their licences.
 - **RenoDX** (the HDR add-on framework), **ReShade** (not included; loads the add-on), **SDL3** (controllers), **Dear ImGui** (the in-game menu), **MinHook** (function hooks), **SMAA** (anti-aliasing shaders), **AMD FidelityFX FSR 1** (movie upscaling), **Real-ESRGAN** (texture upscaling) and **FFmpeg** (audio and movie conversion; the release zip bundles an LGPL build as `bin\ffmpeg.exe`): each is used under its own licence. The notices for everything the DLL, the add-on and the manager include are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 - Dynasty Warriors 6 is © KOEI TECMO. This project is not affiliated with or endorsed by KOEI TECMO.

@@ -271,12 +271,34 @@ def write_cache(fn, data):
     tmp = '%s.%d.tmp' % (fn, os.getpid())
     with open(tmp, 'w' if isinstance(data, str) else 'wb') as f:
         f.write(data)
+    if os.path.exists(fn):      # never replace a copy another process may be reading (its bytes are the same)
+        os.remove(tmp)
+        return
     try:
         os.replace(tmp, fn)
     except OSError:
         if not os.path.exists(fn):
             raise
         os.remove(tmp)
+
+
+def read_cache(fn, binary=False):
+    """Read a cache file that another process may be moving into place at this moment: on Windows an open in that
+    instant fails with PermissionError (seen in a player's cold install: maps.sdf failed on pairs22.json, and the
+    rerun passed). Retry for a few seconds before giving up."""
+    import time
+    for attempt in range(50):
+        try:
+            with open(fn, 'rb' if binary else 'r') as f:
+                return f.read()
+        except PermissionError:
+            if attempt == 49:
+                raise
+            time.sleep(0.1)
+
+
+def read_json_cache(fn):
+    return json.loads(read_cache(fn))
 
 
 def load_table(exclude=()):
@@ -294,8 +316,7 @@ def load_table(exclude=()):
                                      'rotbad': p['rotbad'], 'bbox_err': round(p['bbox_err'], 1),
                                      'sig': pc_sig(k, p['model'])})
             write_cache(fn, json.dumps(rec))
-        with open(fn) as f:
-            per[k] = json.load(f)
+        per[k] = read_json_cache(fn)
     table = collections.defaultdict(collections.Counter)
     for k, rec in per.items():
         if k in exclude:

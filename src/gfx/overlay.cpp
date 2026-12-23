@@ -290,6 +290,9 @@ const Help kHelp[] = {
     {"window_mode", "Exclusive fullscreen: the classic mode. Borderless window: fills the screen with instant "
                     "Alt+Tab (recommended; same look and speed). Windowed: a movable window. With the HDR add-on "
                     "the game always runs borderless. Applies on the next resolution change or restart."},
+    {"fast_loading", "Shorter loading. The game's loader pauses after every 1 MB it reads (up to 50 ms each, "
+                     "meant for the slow DVD drives of 2008); On skips that pause. Off: as shipped. Applies at "
+                     "once, from the next thing the game loads."},
     {"vsync", "On: no tearing; the display paces the frames (adds a little input lag). Off: the lowest lag; pair it "
               "with the frame rate limit, or with G-Sync / FreeSync. Applies on the next resolution change or "
               "restart."},
@@ -879,6 +882,7 @@ bool Page(int page, const DW6OV_Settings& s) {
             break;
         }
       }
+      changed |= Toggle("Fast loading", "fast_loading", s.fast_loading);
       changed |= SliderU("Frame rate limit", "fps_limit", s.fps_limit, 0, 240,
                          s.fps_limit ? "%d fps" : "Unlimited");
       if (s.fps_limit != 0 && s.fps_limit < 60)

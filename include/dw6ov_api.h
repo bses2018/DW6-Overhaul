@@ -107,6 +107,8 @@ typedef struct DW6OV_Settings {
   uint32_t menu_position;        /* overhaul menu: 0 centred window, 1 left side bar, 2 right side bar */
   /* display, appended (docs/re/framerate.md 11) */
   uint32_t high_refresh;         /* live battle above 60 fps, simulation kept at 60 ticks/s and blended: 0 off (stock 60), 1 match the display (refresh - 3, or V-Sync), 61..1000 = that frame rate; switching on needs a restart */
+  /* loading, appended (game/loading.cpp; live) */
+  uint32_t fast_loading;         /* 1: the archive loader does not pause after each 1 MB it reads (stock: up to 50 ms) */
 } DW6OV_Settings;
 
 typedef uint32_t(__cdecl* PFN_DW6OV_GetApiVersion)(void);

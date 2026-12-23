@@ -1,0 +1,379 @@
+// Stock engine bug fixes (docs/re/sm5mod_review.md). The defects and their addresses come from SM5MOD
+// (github.com/wxhwz/sm5mod, MIT, THIRD_PARTY_NOTICES.md); each was re-checked on our exe before adoption.
+// No settings: each fix only changes what the stock code does on bad data, and every site is byte-checked
+// first (a mismatch skips that fix and logs it).
+//
+// AREA-SEG4   0x429DDD  FUN_00429CF0 copies 20 of the area file's 24 seg4 bytes into the 24-entry array at
+//                       StageCtx+0x654D8 (every reader bounds-checks < 24), so entries 20-23 keep stale memory.
+//                       Every stock area file has 24 bytes there (20-23 = 0x80, "none") and seg4 ends the file;
+//                       our Jie Ting (area28.bin) uses 22. cmp eax,0x14 -> 0x18.
+// SHADOW-NULL 0x495C6E  FUN_00495B60, the stage shadow-caster pass: a caster with neither renderable
+//                       (+0x144 / +0x140 both 0) returned from the whole pass (0x495D65), so the rest of the
+//                       list cast no shadow that frame and the list was not closed (0x48D630 skipped). Now it
+//                       goes to "next caster" (0x495D1F), where a null caster pointer already goes (0x495C18).
+// STAGE-BYTE  0x4902BB  FUN_00490280: mov byte [esi+edi+0x28018],1 indexes a two-entry per-viewport array by
+//                       map id. Maps 12-16 mark a slot of viewport 0's 5-slot cache (+0x28024) in use with no
+//                       object (it is never freed again, 0x4955F1), maps 17-21 its "touched" bytes (+0x28029).
+//                       Now only maps 0-1 write. ps2maps owns these bytes when it is active (X-STAGEBYTE, same
+//                       rule); this file patches them only while they are stock.
+// BASE-GUARD  0x4293E5  FUN_004293B0 (camp owners): a camp whose type is >= 7 (the table at 0x74F380 has 7
+//                       entries) or whose area row is >= 128 is treated as undefined (owner 3), as stock
+//                       already does for -1. Logged when it fires.
+// GRID-CLAMP  six world -> cell converters (1000-, 250- and 4000-unit cells): a negative, NaN or > 95999
+//                       coordinate became a cell index in the millions. Clamped to 0..95999 (the map is 96x96
+//                       cells of 1000). In-range results are identical: stock truncates too (x87 RC=11 +
+//                       fistp; here cvttss2si) and divides with the same mul/shr. Logged when it fires.
+#include <windows.h>
+
+#include <cstdint>
+#include <cstring>
+
+#include "core/hooks.h"
+#include "core/log.h"
+#include "game/game.h"
+
+namespace dw6::game {
+namespace {
+
+constexpr int kMaxCoord = 95999;
+volatile LONG g_grid_hits = 0;
+volatile LONG g_base_hits = 0;
+
+// cdecl: the raw coordinate (cvttss2si result) and the game's return address. Returns the clamped value.
+int __cdecl GridClampLog(int raw, uint32_t caller) {
+  const LONG n = InterlockedIncrement(&g_grid_hits);
+  if (n <= 16 || (n & (n - 1)) == 0)
+    LOG("engine fixes: grid position %d is off the map (caller 0x%08X), clamped [%ld so far]", raw, caller, n);
+  return raw < 0 ? 0 : kMaxCoord;
+}
+
+// Cold path of the grid stubs: eax = raw coordinate in, clamped out. Keeps every other register, xmm0-7
+// included (the converters are leaf functions the compiler may have kept xmm values live across).
+__declspec(naked) void ClampSlow() {
+  __asm {
+    push ecx
+    push edx
+    push eax
+    sub esp, 128
+    movups [esp], xmm0
+    movups [esp+16], xmm1
+    movups [esp+32], xmm2
+    movups [esp+48], xmm3
+    movups [esp+64], xmm4
+    movups [esp+80], xmm5
+    movups [esp+96], xmm6
+    movups [esp+112], xmm7
+    push dword ptr [esp+144]  // the game's return address (above: raw, edx, ecx, return into the stub)
+    push dword ptr [esp+132]  // raw
+    call GridClampLog
+    add esp, 8
+    movups xmm0, [esp]
+    movups xmm1, [esp+16]
+    movups xmm2, [esp+32]
+    movups xmm3, [esp+48]
+    movups xmm4, [esp+64]
+    movups xmm5, [esp+80]
+    movups xmm6, [esp+96]
+    movups xmm7, [esp+112]
+    add esp, 132  // xmm area + raw
+    pop edx
+    pop ecx
+    ret
+  }
+}
+
+// 0x43ABB0 (1000): position in [ecx] (x at +0, z at +8); cell x -> *[esp+4], z -> *[esp+8]; eax = the z pointer.
+__declspec(naked) void Grid1000A() {
+  __asm {
+    cvttss2si eax, dword ptr [ecx]
+    cmp eax, 95999
+    jbe x_ok
+    call ClampSlow
+  x_ok:
+    mov edx, 0x10624DD3
+    mul edx
+    shr edx, 6
+    mov eax, dword ptr [esp+4]
+    mov dword ptr [eax], edx
+    cvttss2si eax, dword ptr [ecx+8]
+    cmp eax, 95999
+    jbe z_ok
+    call ClampSlow
+  z_ok:
+    mov edx, 0x10624DD3
+    mul edx
+    shr edx, 6
+    mov eax, dword ptr [esp+8]
+    mov dword ptr [eax], edx
+    ret
+  }
+}
+
+// 0x43AC20 (250): position in [ecx] (x at +0, z at +8); cell x -> *[esp+4], z -> *[esp+8]; eax = the z pointer.
+__declspec(naked) void Grid250() {
+  __asm {
+    cvttss2si eax, dword ptr [ecx]
+    cmp eax, 95999
+    jbe x_ok
+    call ClampSlow
+  x_ok:
+    mov edx, 0x10624DD3
+    mul edx
+    shr edx, 4
+    mov eax, dword ptr [esp+4]
+    mov dword ptr [eax], edx
+    cvttss2si eax, dword ptr [ecx+8]
+    cmp eax, 95999
+    jbe z_ok
+    call ClampSlow
+  z_ok:
+    mov edx, 0x10624DD3
+    mul edx
+    shr edx, 4
+    mov eax, dword ptr [esp+8]
+    mov dword ptr [eax], edx
+    ret
+  }
+}
+
+// 0x531980 (4000): position in [ecx] (x at +0, z at +8); cell x -> *[esp+4], z -> *[esp+8]; eax = the z pointer.
+__declspec(naked) void Grid4000A() {
+  __asm {
+    cvttss2si eax, dword ptr [ecx]
+    cmp eax, 95999
+    jbe x_ok
+    call ClampSlow
+  x_ok:
+    mov edx, 0x10624DD3
+    mul edx
+    shr edx, 8
+    mov eax, dword ptr [esp+4]
+    mov dword ptr [eax], edx
+    cvttss2si eax, dword ptr [ecx+8]
+    cmp eax, 95999
+    jbe z_ok
+    call ClampSlow
+  z_ok:
+    mov edx, 0x10624DD3
+    mul edx
+    shr edx, 8
+    mov eax, dword ptr [esp+8]
+    mov dword ptr [eax], edx
+    ret
+  }
+}
+
+// 0x42EDF0 (1000): position in [esi]; cell x -> [ecx], z -> [ecx+4]; returns ecx.
+__declspec(naked) void Grid1000C() {
+  __asm {
+    cvttss2si eax, dword ptr [esi]
+    cmp eax, 95999
+    jbe x_ok
+    call ClampSlow
+  x_ok:
+    mov edx, 0x10624DD3
+    mul edx
+    shr edx, 6
+    mov dword ptr [ecx], edx
+    cvttss2si eax, dword ptr [esi+8]
+    cmp eax, 95999
+    jbe z_ok
+    call ClampSlow
+  z_ok:
+    mov edx, 0x10624DD3
+    mul edx
+    shr edx, 6
+    mov dword ptr [ecx+4], edx
+    mov eax, ecx
+    ret
+  }
+}
+
+// 0x536760 (4000): position in [esi]; cell x -> [ecx], z -> [ecx+4]; returns ecx.
+__declspec(naked) void Grid4000B() {
+  __asm {
+    cvttss2si eax, dword ptr [esi]
+    cmp eax, 95999
+    jbe x_ok
+    call ClampSlow
+  x_ok:
+    mov edx, 0x10624DD3
+    mul edx
+    shr edx, 8
+    mov dword ptr [ecx], edx
+    cvttss2si eax, dword ptr [esi+8]
+    cmp eax, 95999
+    jbe z_ok
+    call ClampSlow
+  z_ok:
+    mov edx, 0x10624DD3
+    mul edx
+    shr edx, 8
+    mov dword ptr [ecx+4], edx
+    mov eax, ecx
+    ret
+  }
+}
+
+// 0x46A490 (1000): floats x, z at [esp+12], [esp+16]; cell x -> *[esp+4], z -> *[esp+8]; eax = the z pointer.
+__declspec(naked) void Grid1000B() {
+  __asm {
+    cvttss2si eax, dword ptr [esp+12]
+    cmp eax, 95999
+    jbe x_ok
+    call ClampSlow
+  x_ok:
+    mov edx, 0x10624DD3
+    mul edx
+    shr edx, 6
+    mov eax, dword ptr [esp+4]
+    mov dword ptr [eax], edx
+    cvttss2si eax, dword ptr [esp+16]
+    cmp eax, 95999
+    jbe z_ok
+    call ClampSlow
+  z_ok:
+    mov edx, 0x10624DD3
+    mul edx
+    shr edx, 6
+    mov eax, dword ptr [esp+8]
+    mov dword ptr [eax], edx
+    ret
+  }
+}
+
+// cdecl, from BaseGuard's cold path: the camp record (ebp - 0x134: index, type, area row).
+void __cdecl BaseGuardLog(const uint32_t* rec) {
+  const LONG n = InterlockedIncrement(&g_base_hits);
+  if (n <= 32)
+    LOG("engine fixes: camp %u has type %u / area row %u (out of range), treated as undefined [%ld so far]", rec[0],
+        rec[1], rec[2], n);
+}
+
+// Replaces `mov eax,[ecx]; cmp eax,-1` at 0x4293E5 (the jne at 0x4293EA reads the flags).
+__declspec(naked) void BaseGuard() {
+  __asm {
+    mov eax, dword ptr [ecx]
+    cmp eax, -1
+    je done
+    cmp dword ptr [ebp-0x130], 7
+    jae bad
+    cmp dword ptr [ebp-0x12C], 128
+    jae bad
+    cmp eax, -1  // ZF = 0 again
+    ret
+  bad:
+    push eax
+    push ecx
+    push edx
+    sub esp, 128
+    movups [esp], xmm0
+    movups [esp+16], xmm1
+    movups [esp+32], xmm2
+    movups [esp+48], xmm3
+    movups [esp+64], xmm4
+    movups [esp+80], xmm5
+    movups [esp+96], xmm6
+    movups [esp+112], xmm7
+    lea eax, [ebp-0x134]
+    push eax
+    call BaseGuardLog
+    add esp, 4
+    movups xmm0, [esp]
+    movups xmm1, [esp+16]
+    movups xmm2, [esp+32]
+    movups xmm3, [esp+48]
+    movups xmm4, [esp+64]
+    movups xmm5, [esp+80]
+    movups xmm6, [esp+96]
+    movups xmm7, [esp+112]
+    add esp, 128
+    pop edx
+    pop ecx
+    pop eax
+    or eax, -1
+    cmp eax, -1
+  done:
+    ret
+  }
+}
+
+// Replaces `mov byte [esi+edi+0x28018],1` at 0x4902BB (no flag reader before 0x4902E1's cmp).
+__declspec(naked) void StageByte() {
+  __asm {
+    cmp esi, 2
+    jae skip
+    mov byte ptr [esi+edi+0x28018], 1
+  skip:
+    ret
+  }
+}
+
+bool At(uintptr_t va, const char* bytes, size_t n) {
+  return hooks::Matches(va, reinterpret_cast<const uint8_t*>(bytes), n);
+}
+
+bool Rel32(uintptr_t va, uint8_t op, void* target, size_t len) {
+  uint8_t b[16];
+  b[0] = op;
+  const auto rel = static_cast<int32_t>(reinterpret_cast<uintptr_t>(target) - (va + 5));
+  std::memcpy(b + 1, &rel, 4);
+  for (size_t i = 5; i < len; ++i) b[i] = 0x90;
+  return hooks::WriteMemory(reinterpret_cast<void*>(va), b, len);
+}
+
+}  // namespace
+
+void InstallEngineFixes() {
+  char done[256] = "";
+  char skipped[256] = "";
+  const auto note = [&](bool ok, const char* name) {
+    char* out = ok ? done : skipped;
+    if (*out) strcat_s(out, 256, ", ");
+    strcat_s(out, 256, name);
+  };
+
+  // AREA-SEG4: the loop bound byte of `cmp eax,0x14; jb 0x429DD2`.
+  {
+    const bool ok = At(0x429DDD, "\x83\xF8\x14\x72\xF0", 5) && hooks::WriteValue<uint8_t>(0x429DDF, 0x18);
+    note(ok, "area seg4 24");
+  }
+  // SHADOW-NULL: je 0x495D65 -> je 0x495D1F (rel32 from 0x495C74).
+  {
+    const bool ok = At(0x495C6E, "\x0F\x84\xF1\x00\x00\x00", 6) && hooks::WriteValue<int32_t>(0x495C70, 0x495D1F - 0x495C74);
+    note(ok, "shadow pass skip-null");
+  }
+  // STAGE-BYTE: only while stock (ps2maps' X-STAGEBYTE cave applies the same rule otherwise).
+  if (At(0x4902BB, "\xC6\x84\x3E\x18\x80\x02\x00\x01", 8)) {
+    note(Rel32(0x4902BB, 0xE8, reinterpret_cast<void*>(&StageByte), 8), "stage byte guard");
+  } else {
+    note(true, "stage byte guard (ps2maps)");
+  }
+  // BASE-GUARD
+  {
+    const bool ok = At(0x4293E5, "\x8B\x01\x83\xF8\xFF", 5) && Rel32(0x4293E5, 0xE8, reinterpret_cast<void*>(&BaseGuard), 5);
+    note(ok, "camp guard");
+  }
+  // GRID-CLAMP: whole-function replacements (jmp at the entry), prologue checked.
+  {
+    struct G {
+      uintptr_t va;
+      const char* sig;
+      void (*fn)();
+    };
+    const G grid[] = {
+        {0x43ABB0, "\x83\xEC\x0C\xD9\x01\xD9\x7C\x24\x02", &Grid1000A},
+        {0x46A490, "\x83\xEC\x08\xD9\x44\x24\x14\xD9\x7C", &Grid1000B},
+        {0x42EDF0, "\x83\xEC\x0C\xD9\x06\xD9\x7C\x24\x02", &Grid1000C},
+        {0x43AC20, "\x83\xEC\x0C\xD9\x01\xD9\x7C\x24\x02", &Grid250},
+        {0x531980, "\x83\xEC\x0C\xD9\x01\xD9\x7C\x24\x02", &Grid4000A},
+        {0x536760, "\x83\xEC\x0C\xD9\x06\xD9\x7C\x24\x02", &Grid4000B},
+    };
+    int n = 0;
+    for (const G& g : grid) n += At(g.va, g.sig, 9) && Rel32(g.va, 0xE9, reinterpret_cast<void*>(g.fn), 5);
+    note(n == 6, n == 6 ? "grid clamps" : "grid clamps (some sites differ)");
+  }
+  LOG("engine fixes: %s%s%s", done, *skipped ? "; NOT applied (bytes differ): " : "", skipped);
+}
+
+}  // namespace dw6::game

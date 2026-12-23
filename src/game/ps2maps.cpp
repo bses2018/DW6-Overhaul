@@ -915,7 +915,8 @@ enum Mode : uint8_t { kSet, kTemp, kPost, kCall };
 enum Special : uint8_t {
   S_FILE,      // dst = base + Resolve(fam, src)
   S_FILESIZE,  // src = Resolve(fam, src / 5) * 5 (folded size read)
-  S_CLAMP,     // src = kHost for a new map (stage byte at +0x28018 + map)
+  S_CLAMP,     // src = kHost for a new map
+  S_STAGEBYTE, // byte [esi+edi+0x28018] = 1 only for map (esi) 0-1 (engine_fixes.cpp, STAGE-BYTE)
   S_ZERO,      // dst = 0 for a new map (FUN_0058fc90: map 0's flags are all 0)
   S_DONOR,     // dst = donor for a new map (FUN_00549ef0 stack pairs)
   S_BRIEF,     // dst = BriefResolve(dst) (FUN_0048b890 briefing set)
@@ -970,9 +971,11 @@ const Site kSites[] = {
     // Size reads folded into the entry table: mov reg,[eax+ecx*4+0x240+base*0x14], ecx = map*5.
     {"Z-SDF", 0x497EC3, 7, "\x8B\xBC\x88\x58\x2B\x00\x00", kTemp, S_FILESIZE, ECX, ECX, F_SDF, kBytesOk},
     {"Z-ACT", 0x4CF3A0, 7, "\x8B\x94\x88\xD8\x46\x00\x00", kTemp, S_FILESIZE, ECX, ECX, F_ACT, kBytesOk},
-    // Stage setup (FUN_00490200, esi = map): byte at stage+0x28018+map. Maps
-    // 24-28 would land in the dword array at +0x28030; write map 22's byte.
-    {"X-STAGEBYTE", 0x4902BB, 8, "\xC6\x84\x3E\x18\x80\x02\x00\x01", kTemp, S_CLAMP, ESI, ESI, -1, kSemOpen},
+    // Stage setup (FUN_00490280, esi = map, edi = stage): `mov byte [esi+edi+0x28018],1` indexes a two-entry
+    // per-viewport array by map id, so stock maps 2-22 already write past it (maps 12-21 into viewport 0's
+    // slot cache at +0x28024) and maps 24-28 would reach the dword array at +0x28030. Only maps 0-1 write
+    // (the same rule as engine_fixes.cpp, which patches these bytes when ps2maps is off).
+    {"X-STAGEBYTE", 0x4902BB, 8, "\xC6\x84\x3E\x18\x80\x02\x00\x01", kSet, S_STAGEBYTE, ESI, ESI, -1, kBytesOk},
     // FUN_0058fc90: 4 flags per map in a stack array, no bound. eax is used
     // only as that index afterwards.
     {"X-FLAGS4", 0x58FE3A, 6, "\x8B\x80\xAC\x06\x00\x00", kPost, S_ZERO, EAX, EAX, -1, kBytesOk},
@@ -1054,6 +1057,9 @@ void __cdecl SiteHook(uint32_t index, Regs* r) {
     }
     case S_CLAMP:
       if (IsNewMap(map_of(r->r(s.src)))) r->r(s.src) = kHost;
+      break;
+    case S_STAGEBYTE:
+      if (r->esi < 2) *reinterpret_cast<uint8_t*>(static_cast<uintptr_t>(r->esi + r->edi + 0x28018)) = 1;
       break;
     case S_ZERO:
       if (IsNewMap(map_of(r->r(s.dst)))) r->r(s.dst) = 0;

@@ -46,6 +46,8 @@ void Startup() {
     dw6::game::InstallPs2Battles(dw6::config::Get().ps2_maps);
     dw6::game::InstallPs2Content();
     dw6::game::InstallPs2Hits(dw6::config::Get().ps2_content);
+    dw6::game::InstallEngineFixes();
+    dw6::game::InstallLoadingPatches();  // after framerate.cpp's Sleep / WaitForSingleObject hooks
   } else {
     LOG("game-specific patches disabled; only generic D3D9/input features are active");
   }
