@@ -7,6 +7,7 @@
 // loose_files virtual-file API declared in ps2content.cpp before it can link.
 
 #include <cstdint>
+#include <string>
 
 namespace dw6::game {
 
@@ -19,5 +20,13 @@ void InstallPs2Content();
 // Save hooks owned by roster.cpp call these (no-ops until PS2 content is active).
 void Ps2OnNewSave(uint8_t* save);
 void Ps2OnSaveLoaded(uint8_t* live);
+
+bool Ps2ContentActive();
+// roster.cpp's three save hooks (new save, both staging -> live copies) are in place.
+bool SaveHooksInstalled();
+
+// A file next to save.dat, "" if the folder is unknown; CRC32 as the files there use it.
+std::wstring SaveFolderFile(const wchar_t* name);
+uint32_t SaveCrc32(const void* data, size_t n);
 
 }  // namespace dw6::game

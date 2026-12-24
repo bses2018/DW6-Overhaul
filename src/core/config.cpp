@@ -92,6 +92,18 @@ const Field kFields[] = {
     U(high_refresh, "Display", 1, 0, 1000),
     // Fast loading (game/loading.cpp), live: 0 stock, 1 the loader skips its pause after each 1 MB read.
     U(fast_loading, "Loading", 1, 0, 1),
+    // Fast buffer locks (gfx/d3d9_hooks.cpp), live: 0 stock, 1 NOOVERWRITE / DISCARD at three game lock sites.
+    // On by default since the 2026-12-23 battle A/B (lock wait 2.5-2.9 -> 0.04 ms per frame, no artefacts).
+    U(fast_buffer_locks, "Display", 1, 0, 1),
+    // Main-thread affinity (game/framerate.cpp), live: 0 stock (pinned to processor 0), 1 any processor.
+    U(unpin_main_thread, "Display", 1, 0, 1),
+    // Multisampling of the 3D battle view (gfx/scene_msaa.cpp), live: 0 off, 2, 4, 8. Not the old `msaa` key: that
+    // one never did anything and every existing ini holds msaa=4, which would switch this on for everyone.
+    U(scene_msaa, "Quality", 0, 0, 8),
+    // Meng Huo (game/slot42.cpp), at start. `menghuo` was [Debug] officer_slot42 before: see Load.
+    U(menghuo, "Content", 0, 0, 1),
+    U(menghuo_level50, "Content", 0, 0, 1),
+    U(menghuo_unlock_in_battle, "Content", 0, 0, 1),
 };
 #undef U
 #undef F
@@ -131,7 +143,9 @@ void Load() {
     MultiByteToWideChar(CP_UTF8, 0, f.section, -1, sec, 32);
     MultiByteToWideChar(CP_UTF8, 0, f.key, -1, key, 64);
     GetPrivateProfileStringW(sec, key, L"", buf, 64, g_ini.c_str());
-    Store(f, buf[0] ? _wtof(buf) : f.def);
+    double def = f.def;
+    if (std::strcmp(f.key, "menghuo") == 0) def = GetPrivateProfileIntW(L"Debug", L"officer_slot42", 0, g_ini.c_str());
+    Store(f, buf[0] ? _wtof(buf) : def);
     missing |= !buf[0];
   }
   if (!g_settings.width || !g_settings.height) {

@@ -375,15 +375,43 @@ DWORD WINAPI Hook_WaitForSingleObject(HANDLE h, DWORD ms) {
   return o_WaitForSingleObject(h, ms);
 }
 
-// [Display] unpin_main_thread=1 (ini only, default 0; framerate.md 9.4). The limiter pins the
-// main thread to processor 0 on every call (SetThreadAffinityMask(GetCurrentThread(), 1), its
-// only caller in the exe). Pinned, the thread cannot move when another program's thread holds
-// that processor: every Sleep(0) of the worker joins and every wait can cost it a time slice.
-// With the setting on, that one call does nothing and Windows places the thread.
+// [Display] unpin_main_thread (live, default 0; framerate.md 9.4). The limiter pins the main
+// thread to processor 0 on every call (SetThreadAffinityMask(GetCurrentThread(), 1), its only
+// caller in the exe). Pinned, the thread cannot move when another program's thread holds that
+// processor: every Sleep(0) of the worker joins and every wait can cost it a time slice. With the
+// setting on, the first such call gives the thread the process mask instead and later ones do
+// nothing, so Windows places the thread; switched off, the next call pins it again (stock).
 DWORD_PTR g_process_mask = 0;
+bool g_unpinned = false;  // main thread only (the limiter's caller)
+
+// Where the main thread ran, sampled at each limiter call (for the 10 s block).
+volatile LONG g_on_cpu0 = 0, g_off_cpu0 = 0, g_cpu_seen = 0;
+
+void ReportAffinity(double) {
+  const LONG on0 = InterlockedExchange(&g_on_cpu0, 0), off0 = InterlockedExchange(&g_off_cpu0, 0),
+             seen = InterlockedExchange(&g_cpu_seen, 0);
+  if (on0 + off0 == 0) return;
+  int n = 0;
+  for (LONG m = seen; m; m &= m - 1) ++n;
+  LOG("pacing:   main thread: unpin_main_thread=%u; at %ld limiter calls it was on processor 0 %ld times, on "
+      "another %ld times (%d processors of the first 32 seen)",
+      config::Get().unpin_main_thread, on0 + off0, on0, off0, n);
+}
 
 DWORD_PTR WINAPI Hook_SetThreadAffinityMask(HANDLE thread, DWORD_PTR mask) {
-  if (mask == 1 && thread == GetCurrentThread() && g_process_mask != 0) return g_process_mask;  // "previous mask"
+  if (mask == 1 && thread == GetCurrentThread() && g_process_mask != 0) {
+    const DWORD cpu = GetCurrentProcessorNumber();
+    InterlockedIncrement(cpu == 0 ? &g_on_cpu0 : &g_off_cpu0);
+    if (cpu < 32) InterlockedOr(&g_cpu_seen, static_cast<LONG>(1u << cpu));
+    if (config::Get().unpin_main_thread) {
+      if (!g_unpinned) {
+        g_unpinned = true;
+        return o_SetThreadAffinityMask(thread, g_process_mask);
+      }
+      return g_process_mask;  // the "previous mask"
+    }
+    g_unpinned = false;
+  }
   return o_SetThreadAffinityMask(thread, mask);
 }
 
@@ -401,17 +429,16 @@ void InstallWaitHooks() {
                     reinterpret_cast<void**>(&o_WaitForSingleObject));
   LOG("framerate: limiter_spin=%d ([Display]; 1 = the main-loop limiter waits without giving up its processor)",
       g_limiter_spin ? 1 : 0);
-  const bool unpin = GetPrivateProfileIntW(L"Display", L"unpin_main_thread", 0, ini.c_str()) != 0;
-  if (unpin) {
-    DWORD_PTR process = 0, system = 0;
-    if (GetProcessAffinityMask(GetCurrentProcess(), &process, &system) && process != 0 &&
-        hooks::PatchIat(exe, "kernel32.dll", "SetThreadAffinityMask", reinterpret_cast<void*>(&Hook_SetThreadAffinityMask),
-                        reinterpret_cast<void**>(&o_SetThreadAffinityMask)))
-      g_process_mask = process;
-  }
-  LOG("framerate: unpin_main_thread=%d ([Display]; 0 = the game pins its main thread to processor 0 (stock), 1 = "
-      "any processor)%s",
-      unpin ? 1 : 0, unpin && !g_process_mask ? " - hook failed, still pinned" : "");
+  // The hook goes in either way, so the setting is live; with it off the call passes through.
+  DWORD_PTR process = 0, system = 0;
+  if (GetProcessAffinityMask(GetCurrentProcess(), &process, &system) && process != 0 && process != 1 &&
+      hooks::PatchIat(exe, "kernel32.dll", "SetThreadAffinityMask", reinterpret_cast<void*>(&Hook_SetThreadAffinityMask),
+                      reinterpret_cast<void**>(&o_SetThreadAffinityMask)))
+    g_process_mask = process;
+  if (g_process_mask) pacing::AddExtraReport(&ReportAffinity);
+  LOG("framerate: unpin_main_thread=%u ([Display], live; 0 = the game pins its main thread to processor 0 (stock), "
+      "1 = any processor)%s",
+      config::Get().unpin_main_thread, g_process_mask ? "" : " - hook not installed (one processor, or it failed)");
 }
 
 }  // namespace

@@ -8,6 +8,8 @@
     install    build into the staging folder, then copy into the game (backup + uninstall record)
     uninstall  remove all, or --components ..., of what the manager installed, and restore the originals; a full
                uninstall also deletes the work and staging folders (--keep-work keeps them)
+    mods       the guest characters on top of the installed overhaul: --mods chooses which are on, e.g. Meng Huo; without
+               it the list is shown. The components are not touched
     status     what the manager has installed in this game folder
     --version  the overhaul's version
 
@@ -16,7 +18,16 @@ Options:
     --ps2-iso PATH      the PS2 disc (SLUS-21774), image or extracted folder; unlocks the PS2 components (also --ps2)
     --x360-iso PATH     the Xbox 360 disc, image or extracted folder (default.xex, movie\\); HD movies (also --x360)
     --jp DIR            the Japanese PC release folder (Japanese voices)
+    --jp-ps2 PATH       the Japanese PS2 disc (Shin Sangoku Musou 5 Special, either disc), image or folder with its
+                        LINKVOI.IDX/.BIN (and LINKSE.IDX/.BIN for the battle shouts): Japanese voices without
+                        --jp (every line converted from the disc), or with --jp the PS2-only lines in Japanese
     --pack PATH         a texture pack: an archive, a folder of part archives, or an unpacked part
+    --empires-iso PATH  the PS3 disc of Dynasty Warriors 6: Empires (European disc BLES-00540), decrypted image or
+                        folder: for the mods (also --empires)
+    --mods a,b          mods, install: the mods that are on afterwards (six_effects, menghuo), or none. Switching one on
+                        again needs no disc. Default: they stay as they are
+    --mod-options a,b   mods, install: the options that are on afterwards (menghuo_level50, menghuo_unlock_in_battle),
+                        or none. Default: they stay as they are
     --ffmpeg EXE        another ffmpeg.exe (default: the release's bin\\ffmpeg.exe; in a checkout PATH,
                         external\\ffmpeg\\bin, msys64)
     --components a,b    the components to install / uninstall (default for install: every default component
@@ -40,9 +51,10 @@ if HERE not in sys.path:
     sys.path.insert(0, HERE)
 import mgr_components as C   # noqa: E402
 import mgr_install as M      # noqa: E402
+import mgr_mods              # noqa: E402
 from version import VERSION  # noqa: E402
 
-COMMANDS = ('check', 'plan', 'install', 'uninstall', 'status')
+COMMANDS = ('check', 'plan', 'install', 'uninstall', 'mods', 'status')
 
 
 def options(a):
@@ -51,9 +63,35 @@ def options(a):
         bad = [x for x in comps if x not in C.BY_ID]
         if bad:
             raise SystemExit('unknown component(s): %s (known: %s)' % (', '.join(bad), ', '.join(C.BY_ID)))
-    return M.Options(game=a.game, ps2=a.ps2_iso, x360=a.x360_iso, jp=a.jp, pack=a.pack, ffmpeg=a.ffmpeg,
+    mods, keys = chosen(a.mods, mgr_mods.BY_ID, 'mod'), chosen(a.mod_options, mgr_mods.OPTIONS, 'mod option')
+    return M.Options(empires=a.empires_iso, mods=mods,
+                     mod_options=None if keys is None else {k: k in keys for k in mgr_mods.OPTIONS}, game=a.game, ps2=a.ps2_iso, x360=a.x360_iso, jp=a.jp, pack=a.pack, ffmpeg=a.ffmpeg,
                      work=a.work, staging=a.staging, bin_dir=a.bin_dir, components=comps, partial=a.partial,
-                     force_replace=a.force_replace, skip_build=a.skip_build, keep_work=a.keep_work)
+                     force_replace=a.force_replace, skip_build=a.skip_build, keep_work=a.keep_work, jp_ps2=a.jp_ps2)
+
+
+def chosen(text, known, what):
+    """A comma list from the command line; None when it was not given, [] for "none"."""
+    if text is None:
+        return None
+    ids = [x for x in text.split(',') if x and x != 'none']
+    bad = [x for x in ids if x not in known]
+    if bad:
+        raise SystemExit('unknown %s: %s (known: %s)' % (what, ', '.join(bad), ', '.join(known)))
+    return ids
+
+
+def mod_table(m, inp):
+    if not inp.pc.ok:
+        return []
+    mods, out = mgr_mods.Mods(m), []
+    for mod in mgr_mods.MODS:
+        on = mod.id in mods.on()
+        why = None if on else mods.why_not(mod, inp.empires, inp.ffmpeg)
+        out.append('  [%s] %-14s %-48s %s' % ('x' if on else ' ', mod.id, mod.title, '(%s)' % why if why else ''))
+        for key, title, _desc in mod.options:
+            out.append('        [%s] %-26s %s' % ('x' if mods.option(key) else ' ', key, title))
+    return out
 
 
 def component_table(sel, bad, have):
@@ -129,7 +167,11 @@ def main(argv=None):
     ap.add_argument('--ps2-iso', '--ps2', dest='ps2_iso')
     ap.add_argument('--x360-iso', '--x360', dest='x360_iso')
     ap.add_argument('--jp')
+    ap.add_argument('--jp-ps2', dest='jp_ps2')
     ap.add_argument('--pack')
+    ap.add_argument('--empires-iso', '--empires', dest='empires_iso')
+    ap.add_argument('--mods')
+    ap.add_argument('--mod-options')
     ap.add_argument('--ffmpeg')
     ap.add_argument('--components')
     ap.add_argument('--work')
@@ -148,6 +190,16 @@ def main(argv=None):
         return 0
     if a.command == 'uninstall':
         return m.uninstall(o.components)
+    if a.command == 'mods':
+        if o.mods is not None or o.mod_options:
+            return m.apply_mods()
+        inp = m.inputs()
+        for line in (inp.pc.lines() if not inp.pc.ok else []) + (inp.empires.lines() if inp.empires else []):
+            print(line)
+        print('mods (x = on):')
+        for line in mod_table(m, inp):
+            print(line)
+        return 0 if inp.pc.ok else 1
     sel, bad, inp = m.selection()
     if a.command == 'check':
         print('DW6 Overhaul %s' % VERSION)
@@ -156,13 +208,18 @@ def main(argv=None):
         print('components (x = would be installed):')
         for line in component_table(sel, bad, inp.have()):
             print(line)
-        print('build_all components: %s' % (','.join(C.build_components([s for s in sel if s not in bad])) or '-'))
+        print('mods (x = on; command "mods"):')
+        for line in mod_table(m, inp):
+            print(line)
+        print('build_all components: %s' % (','.join(C.build_components([s for s in sel if s not in bad], inp.have())) or '-'))
+        for n in getattr(m, 'jp_notes', []):
+            print('note: ' + n)
         return 0 if inp.pc.ok and not bad else 1
     if a.command == 'plan':
         for line in component_table(sel, bad, inp.have()):
             print(line)
         ok = [s for s in sel if s not in bad]
-        if not C.build_components(ok):
+        if not C.build_components(ok, inp.have()):
             print('nothing to build: the chosen components are copied only')
             return 0
         return m.run_build(ok, plan=True)

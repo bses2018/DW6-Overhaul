@@ -8,7 +8,8 @@ Labels: **[proven]** = quoted code, bytes or log lines show it. **[inferred]** =
 
 ## TL;DR
 
-- **`msaa=4` has never done anything.**
+- **New: real MSAA of the battle view**, `scene_msaa` = 0 (default), 2, 4 or 8, live (§7). Tested outside the game on synthetic passes; not yet in the game.
+- **The old key `msaa=4` has never done anything.** It stays inert and is not reused: every existing ini contains `msaa=4`, so giving it a meaning would switch MSAA on for everyone.
   - The game asks for `MultiSampleType 0` on every CreateDevice and Reset. Its ANTI-ALIASING option is greyed out on GeForce and in window mode, and `d3d9_hooks.cpp` only overrides a non-zero request. **[proven]** from the log: `game requested 3840x2160 ... msaa=0` and `present ... msaa=0`.
   - With LIGHTING on (the path this user runs), the 3D scene is drawn into non-multisampled **texture** render targets (§1). Back-buffer MSAA there would cover only the composite quad and the HUD.
   - What the game's own AA-on path renders is **[open]**: an older overlay note said enabling it "switches off the game's HDR bloom pipeline", which would mean drawing the scene straight into the multisampled back buffer (§1.1).
@@ -25,7 +26,7 @@ Labels: **[proven]** = quoted code, bytes or log lines show it. **[inferred]** =
 
 ---
 
-## 1. Why MSAA cannot reach the scene
+## 1. Why back-buffer MSAA cannot reach the scene
 
 | Evidence | Detail |
 |---|---|
@@ -43,20 +44,7 @@ Labels: **[proven]** = quoted code, bytes or log lines show it. **[inferred]** =
 
 ### 1.2 Target substitution
 
-**Making it work** would mean substituting the targets:
-1. Hook `SetRenderTarget` and `SetDepthStencilSurface`.
-2. When a scene texture is bound together with the scene depth, bind a multisampled render-target surface and depth of the same size instead.
-3. Hide the substitution from `GetRenderTarget` and `GetDepthStencilSurface`.
-4. Resolve with `StretchRect` before every consumer: `SetTexture` of that texture, `StretchRect` from or to it, or binding its real surface.
-5. When the real surface was written last (a capture path in the frame function copies the back buffer into scene target 0 with `StretchRect`, decomp line ~10012), copy it back with a quad draw before more multisampled rendering.
-6. Restore the viewport, which `SetRenderTarget` resets.
-7. Under the add-on the targets are FP16, so use FP16 multisampled surfaces, with a `CheckDeviceMultiSampleType` fallback.
-
-The cost is about 130 MB of VRAM per substituted target at 4K 4x RGBA8, and twice that in FP16.
-
-This was **not built**. Every step is a state-tracking change on the game's main render path that cannot be validated without running the game. A wrong resolve point gives black or stale frames, and a sample-count mismatch between target and depth is undefined behaviour in D3D9.
-
-If it is attempted later, start with a logging-only build. It should record per frame which textures are bound with which depth, and every consumer of the scene textures.
+Textures cannot be multisampled, but the game's target can be replaced on the device by a multisampled surface while the scene is drawn, and resolved into the texture afterwards. This is what `scene_msaa` does (§7).
 
 ## 2. Supersampling
 
@@ -200,4 +188,89 @@ If it is attempted later, start with a logging-only build. It should record per 
   - If the matrix is not orthographic, the stabiliser skips itself and only the uniform switch applies.
   - Split screen, where it may run per viewport, shares one hysteresis state.
   - Turning the setting off restores stock exactly.
-- **MSAA and `render_scale`:** unchanged (inert). Only comments were updated.
+- **`msaa` and `render_scale`:** unchanged (inert). For `scene_msaa` see §7.6.
+
+---
+
+## 7. Scene MSAA (`scene_msaa`)
+
+Files: `src/gfx/scene_msaa.cpp` (game side), `src/gfx/scene_msaa_core.h` (device side, no game code), `src/gfx/shaders/scene_msaa.hlsl`, `tests/scene_msaa_test.cpp`.
+
+### 7.1 The frame, and which part is multisampled
+
+`FUN_0040bc20` renders the battle; both lighting settings take this path. Per view (one, or two in split screen) **[proven, static]**:
+
+| Step | Function | Target / depth | With `scene_msaa` |
+|---|---|---|---|
+| Bind and clear (0xFF323232, z 1, stencil 0) | `FUN_00625390` | texture [3] ([3], [4] in split screen) + scene D24S8 | stock |
+| Post effects prepare; may bind their own source texture with the same depth and clear it the same way | `FUN_0058ec90`, `FUN_0058efb0` | [1] or [3] + scene depth | stock |
+| **The whole 3D scene** | `FUN_0040b410(view)`, `__stdcall`, two callers (0x40bcfc, 0x40bfb7) | as above | **multisampled, then resolved** |
+| Bloom, depth of field, composite, and `post_aa` right after the composite | `FUN_0058f230` | [3] and small targets | stock, on the resolved image |
+| **Icons over units' heads** | `FUN_0054c760(EAX = view)` | [3] + **scene depth** | **multisampled again, then resolved** |
+| Quad of [3] to the back buffer, then the interface | | back buffer | stock |
+
+- The icons are why one resolve is not enough. `FUN_00554190` switches the depth test on for them, and `FUN_0055a3a0` gives them the unit's projected z/w (`local_1b4 = local_158 / fVar21`), so a wall hides them. During the scene pass the game's own depth surface holds nothing but its clear, and Direct3D 9 cannot resolve depth. So the finished frame is drawn back into the multisampled target (one quad, unclamped), the icons are drawn against the multisampled depth, and it is resolved a second time. The frame outside the icons is bit-identical after that (tested). Without icons on screen the pass is skipped.
+- Menus, movies, shadow maps, character selection and the camp never call these two functions. Scenes drawn there straight to the back buffer get no MSAA.
+- The engine applies a changed target only at the next draw (`FUN_006251b0`, dirty flag +0x91 of the device object `DAT_0075c650`) and batches 2D primitives (+0xC0, `FUN_00627ce0`). Both are flushed before a pass starts and before it ends.
+
+### 7.2 The substitution
+
+- **Why at the device and not in the engine's target creation:** the targets are textures, which cannot be multisampled, and the post effects sample them. Replacing them at the device for the length of one call leaves the engine's own records and every consumer alone.
+- `SetRenderTarget` and `SetDepthStencilSurface` are hooked. While a pass runs, the scene target S is answered with a multisampled surface, and the scene depth D with a multisampled D24S8. Any other target gets exactly the depth surface the game asked for. The depth surface is always unbound before the sample count of the target changes (the rule comes from SM5MOD).
+- **Where to resolve to:** not S, but the surface `GetRenderTarget` returned before the swap. The HDR add-on redirects screen-shaped targets to FP16 copies when they are bound; a copy between surfaces that were not textures is not redirected, so a resolve into S would leave the copy empty (a grey frame). The multisampled surface takes its format from that surface: FP16 with the add-on, A8R8G8B8 without.
+- `StretchRect` from S during a pass resolves first. A write into S, or a second render target, ends the pass: what is drawn so far is kept, the rest of that frame goes to the game's own target, and MSAA is off for the session. `SetTexture` of S during a pass resolves first; no such reader is known (the only code that names [3] is `FUN_0040bc20`).
+- Level: the highest of 8, 4, 2 up to the setting that `CheckDeviceMultiSampleType` allows for the colour **and** the depth format. If creating the surfaces fails, the next lower level is tried.
+- **Off** means nothing is hooked: the hooks go in at the first Present with the setting on. After switching it off again in the same session they stay but only pass calls on, and the surfaces are released.
+- The setting is live in both directions.
+
+### 7.3 What it does not smooth
+
+- **Alpha-tested foliage, hair and cloth fringes.** MSAA works on triangle outlines; an alpha-tested edge lies inside a triangle. Alpha to coverage (the NVIDIA `ATOC` and AMD `A2M1` FOURCC switches in Direct3D 9) would cover it, but SM5MOD found that this engine has alpha blending on during all of its alpha-tested hair and foliage draws, which silently disables `ATOC`. It would take a tracker that turns blending off per draw and turns it back on for real transparency. **Not built**; SMAA after the resolve covers part of it. **[SM5MOD's finding, not re-checked on our exe]**
+- Shimmer inside textures (that is anisotropic filtering) and the shadow edges (§4).
+- **Very bright edges in HDR.** Averaging the samples of an FP16 target happens before tone mapping: an edge between a 3.0 highlight and a dark wall stays above 1.0 for most coverage values and looks jagged where the composite clips it. Lit surfaces reach about 1.3 to 1.6 (lighting.md §2), so this mostly concerns effects and sky. A tone-weighted resolve needs the individual samples, which a Direct3D 9 shader cannot read. SMAA runs after the composite on the final values and catches what is left, so keep `post_aa = 2` with it.
+
+### 7.4 Known difference: passes that borrow the scene depth
+
+`FUN_0057ea40` (a heat-haze or splash type of effect, drawn by the objects whose vtables hold 0x57E2C0, 0x57F290 and 0x57F600) draws during the scene into texture [0] with the scene's depth bound. With MSAA that depth surface is only cleared, so the effect is not hidden by what stands in front of it. It lands in [0], which other effects sample, not in the picture directly. The log counts these passes (`other targets with the scene's depth`). If something shows through walls, that is the first suspect; the fix would be to give [0] a multisampled twin as well.
+
+### 7.5 Cost
+
+Measured with `scene_msaa_test bench` on an RTX 4090 at 3840x2160 while another program also used the GPU, best of three runs. Video memory from DXGI, one process per row, minus the row without MSAA. "Per layer" is one full-screen layer of simple geometry; the battle draws several.
+
+| Format | Level | Video memory | 32-bit address space | Per layer | Resolve | Icon pass incl. its resolve |
+|---|---|---|---|---|---|---|
+| A8R8G8B8 (no add-on) | off | 0 | 0 | 0.03 ms | | |
+| | 2x | 128 MB | 0 | 0.07 ms | 0.03 ms | 0.05 ms |
+| | 4x | 255 MB | 0 | see note | 0.06 ms | 0.2 ms |
+| | 8x | 510 MB | 0 | 0.33 ms | 0.10 ms | 0.3 ms |
+| FP16 (HDR add-on) | off | 0 | 0 | 0.05 ms | | |
+| | 2x | 192 MB | 0 | 0.11 ms | 0.10 ms | 0.2 ms |
+| | 4x | 383 MB | 0 | 0.24 ms | 0.14 ms | 0.4 ms |
+| | 8x | 765 MB | 0 | 0.51 ms | 0.30 ms | 0.5 ms |
+
+- Note: the A8R8G8B8 4x runs with one process per row were disturbed by the other program; 0.17 to 0.32 ms in the runs with all levels in one process.
+- The surfaces are never locked, so the driver maps nothing into the game's address space: free address space did not change at any level. `GetAvailableTextureMem` is no use here, it counts such a surface as if it had one sample.
+- In the game the log gives the real numbers: `GPU scene .. ms + resolve .. ms`.
+
+### 7.6 Log and failure behaviour
+
+The lines, with N or .. for the numbers:
+
+```
+scene_msaa: 4x on 3840x2160, target format 113, depth format 75, about 379 MB of video memory; free address space .. MB
+scene_msaa: 4x on 3840x2160 (format 113), N frames: N scene + N icon passes, N resolves per frame, GPU scene .. ms + resolve .. ms
+scene_msaa:   scene read while drawing 0, passes left alone 0, other targets with the scene's depth N, scene with another depth 0
+scene_msaa: off for this session: <reason>
+```
+
+- The second line comes every ten seconds in a battle; the third only when one of its counts is not zero. "Scene with another depth" above zero means part of the scene was drawn without a depth test: report it.
+- Before first use a new pair of surfaces is checked while the frame is still empty: is the multisampled target really bound, and does the resolve work? If not, the frame is drawn the stock way and MSAA stays off for the session; switching the setting to Off and on again retries. The menu shows the reason.
+- A target that is not the size of the screen, or not a texture, is left alone, and after 120 of those in a row MSAA switches itself off.
+
+### 7.7 Tested outside the game, and what only the game can show
+
+`scene_msaa_test` (456 checks on the author's card) runs the same core on synthetic frames, 8-bit and FP16 at 2x, 4x and 8x: edge pixels take mixed values (none without MSAA; 1843, 2626 and 3109 at 1280x720), depth survives an off-screen pass in the middle, icons behind the scene stay hidden, values of 4.0 pass unclamped, the target can be redirected the way the add-on does it, both binding orders, partial copies, Reset with a change of size, and each failure path ends in the stock frame.
+
+Only the game can show: that every pass inside `FUN_0040b410` is one of the kinds above, the behaviour together with the real ReShade add-on, and the true GPU cost.
+
+Temporal anti-aliasing (DLAA, FSR, TAA) was studied separately and not built: dlaa.md.

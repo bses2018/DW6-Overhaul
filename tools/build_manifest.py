@@ -7,7 +7,9 @@ mods\\textures (9.3 GB) and mods\\movie (7.9 GB) are only stat'ed unless --hash-
 Real-ESRGAN or ffmpeg (classes gpu / encoder) or are straight disc copies (copy), which build_all checks by
 size, so their sha256 column is '-' (the 360 copies would hash the same, but cost 7 GB of reads).
 Known-stale installed files (build_all.STALE) take their expected bytes from the build output under
---extracted instead; backup files (build_all.IGNORE) are left out. Standard library only.
+--extracted instead; backup files (build_all.IGNORE) are left out.
+With a guest character installed (mods\\guests), files the present manifest does not know are left out (most are his)
+and the shared ones (build_all.MOD_SHARED) keep their row: turn him off to renew them. Standard library only.
 """
 import argparse
 import fnmatch
@@ -30,7 +32,8 @@ def main(argv=None):
     ap.add_argument('--out', default=B.MANIFEST)
     a = ap.parse_args(argv)
     table = B.installed_by()
-    rows, unknown, stale = [], [], []
+    rows, unknown, stale, guest = [], [], [], []
+    old = B.read_manifest(B.MANIFEST) if os.path.isdir(os.path.join(a.mods, 'guests')) else None
     for dp, dn, fn in os.walk(a.mods):
         dn.sort()
         for f in sorted(fn):
@@ -38,6 +41,15 @@ def main(argv=None):
             rel = os.path.relpath(p, a.mods).replace('\\', '/')
             if any(fnmatch.fnmatch(rel, g) for g in B.IGNORE):
                 continue
+            if old is not None:
+                if rel in B.MOD_SHARED and rel in old:
+                    m = old[rel]
+                    rows.append((rel, m['size'], m['sha256'], m['class'], m['step']))
+                    guest.append(rel)
+                    continue
+                if rel not in old:
+                    guest.append(rel)
+                    continue
             src = p
             if rel in B.STALE:
                 src = os.path.join(a.extracted, *B.STALE[rel].split('/')[1:])
@@ -61,6 +73,9 @@ def main(argv=None):
         print('  %-18s %-10s %5d' % (s, c, n))
     if stale:
         print('expected bytes taken from the build output (installed copy stale): %s' % ', '.join(stale))
+    if guest:
+        print('guest characters installed: %d files left out or kept as they were in the manifest: %s' % (
+            len(guest), ', '.join(guest)))
     if unknown:
         print('NOT PRODUCED BY ANY STEP (%d): %s' % (len(unknown), ', '.join(unknown[:20])))
     return 1 if unknown else 0

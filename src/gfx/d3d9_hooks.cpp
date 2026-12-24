@@ -15,6 +15,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstdlib>
+#include <intrin.h>
 #include <string>
 
 #include "core/config.h"
@@ -28,6 +29,7 @@
 #include "gfx/movie_filter.h"
 #include "gfx/post_aa.h"
 #include "gfx/prompt_glyphs.h"
+#include "gfx/scene_msaa.h"
 #include "gfx/texture_replace.h"
 
 namespace dw6::gfx {
@@ -275,6 +277,7 @@ HRESULT STDMETHODCALLTYPE Hook_SetTexture(IDirect3DDevice9* dev, DWORD stage, ID
   if (tex != nullptr) {
     prompts::OnSetTexture(tex);
     debug::OnSetTexture(stage, tex);
+    scene_msaa::OnSetTexture(dev, tex);
     tex = texreplace::OnSetTexture(dev, tex);  // after the observers: they keep seeing the game's texture
   }
   return o_SetTexture(dev, stage, tex);
@@ -289,7 +292,7 @@ HRESULT STDMETHODCALLTYPE Hook_SetTexture(IDirect3DDevice9* dev, DWORD stage, ID
 // The add-on's device proxy hands the frame over without synchronisation: StretchRect into a
 // shared texture, a flush, then the D3D11 device copies that texture and presents. If the D3D11
 // copy runs on the GPU before the D3D9 frame is finished, it shows the previous frame again.
-// [Display] hdr_sync_handoff (ini only, default 0): 1 = wait (bounded) for the GPU to finish the
+// [Display] hdr_sync_handoff (ini only, default 1 since 2026-12-23): 1 = wait (bounded) for the GPU to finish the
 // D3D9 frame at the D3D11 present event, before the copy; 2 = also flush the D3D9 queue when the
 // update ends, so most of the frame is done on the GPU during the limiter's wait (needs
 // frame_stats >= 1, which provides that call).
@@ -394,8 +397,8 @@ void Create(IDirect3DDevice9* d) {
 void FrameBegin(IDirect3DDevice9* d) {
   if (sync < 0) {
     const std::wstring ini = config::GameDir() + L"dw6overhaul.ini";
-    sync = static_cast<int>(GetPrivateProfileIntW(L"Display", L"hdr_sync_handoff", 0, ini.c_str()));
-    if (sync < 0 || sync > 2) sync = 0;
+    sync = static_cast<int>(GetPrivateProfileIntW(L"Display", L"hdr_sync_handoff", 1, ini.c_str()));
+    if (sync < 0 || sync > 2) sync = 1;
     LARGE_INTEGER f;
     QueryPerformanceFrequency(&f);
     freq = f.QuadPart ? f.QuadPart : 1;
@@ -495,6 +498,7 @@ HRESULT STDMETHODCALLTYPE Hook_Present(IDirect3DDevice9* dev, const RECT* src, c
   {
     pacing::Scope timed(pacing::kHookWork);  // our own work between the limiter and the real Present
     post_aa::OnPresent();
+    scene_msaa::OnPresent(dev);
     texreplace::OnPresent(dev);
     debug::OnPresent(dev);
     prompts::OnPresent(g_game_hwnd);
@@ -544,6 +548,7 @@ HRESULT STDMETHODCALLTYPE Hook_Reset(IDirect3DDevice9* dev, D3DPRESENT_PARAMETER
   gpu::Release();  // queries are recreated at the next Present
   overlay::OnBeforeReset();
   post_aa::OnBeforeReset();
+  scene_msaa::OnBeforeReset();
   movie_filter::OnBeforeReset();
   texreplace::OnBeforeReset();
   HRESULT hr = o_Reset(dev, pp);
@@ -573,10 +578,172 @@ void* g_lock_impl[kMaxLockImpl] = {};
 PFN_BufferLock o_lock[kMaxLockImpl] = {};
 int g_lock_impls = 0;
 
+// ---- fast buffer locks ([Display] fast_buffer_locks, live, on by default; docs/re/sm5mod_review.md section 2) ----
+// Battle A/B 2026-12-23 (same save, 4K 116 fps cap): lock wait 2.5-2.9 -> 0.03-0.04 ms per frame, busy time
+// p50 6.6-7.5 -> 2.9-4.6 ms, p99 9.5-10.9 -> 5.7-8.0 ms; ~60k locks changed per 10 s, none below the last
+// append, no visible artefacts.
+// Three of the game's lock sites lock a D3DUSAGE_DYNAMIC buffer with flags 0, so the driver waits
+// until the GPU is done with the whole buffer:
+//  - the KsgDX9Device batch buffers (FUN_00623910): the VB append (call at 0x62396A) and the IB
+//    append (0x6239D0) lock the free tail [count, capacity) of the batch VB (1024 x 28 bytes) and
+//    IB (1536 x 2 bytes). The wrap (VB 0x6239B3, IB 0x6239D0 again) locks both with DISCARD and
+//    resets the counts. The tail was not drawn since that DISCARD: NOOVERWRITE is the right flag.
+//  - the effect vertex buffer ring (FUN_0062efb0, call at 0x62F34F): each lock refills one slot's
+//    buffer from vertex 0 and only what it writes is drawn: DISCARD is the right flag.
+// A site is known by the return address into DW6_WIN.exe (supported build only). The flags change
+// only when they are 0 and the buffer is DYNAMIC (GetDesc). An append below the last one since the
+// wrap would mean the tail had been drawn: it keeps flags 0 and is counted in the log.
+constexpr uintptr_t kRetBatchVb = 0x62396C, kRetBatchVbWrap = 0x6239B5, kRetBatchIb = 0x6239D2,
+                    kRetEffectVb = 0x62F351;
+constexpr int kBuf_GetDesc = 13;
+bool g_lock_sites_known = false;  // the supported exe (set when the device hooks go in)
+
+DWORD BufferUsage(void* buffer) {
+  // D3DVERTEXBUFFER_DESC, or D3DINDEXBUFFER_DESC (the same fields without FVF): Usage is the third.
+  struct {
+    DWORD format, type, usage, pool, size, fvf;
+  } desc{};
+  using PFN_GetDesc = HRESULT(STDMETHODCALLTYPE*)(void*, void*);
+  const auto get = reinterpret_cast<PFN_GetDesc>((*reinterpret_cast<void***>(buffer))[kBuf_GetDesc]);
+  return SUCCEEDED(get(buffer, &desc)) ? desc.usage : 0;
+}
+
+// The last append offset of the batch VB [0] and IB [1] since their wrap (render thread only).
+struct AppendTrack {
+  void* buffer;
+  UINT last;
+};
+AppendTrack g_append[2] = {};
+std::atomic<uint32_t> g_append_back{0}, g_lock_changed{0}, g_lock_not_dynamic{0};
+
+DWORD FastLockFlags(void* self, uintptr_t ret, UINT offset, DWORD flags) {
+  int track = -1;
+  DWORD want = 0;
+  if (ret == kRetBatchVb) {
+    track = 0;
+    want = D3DLOCK_NOOVERWRITE;
+  } else if (ret == kRetBatchIb) {
+    track = 1;
+    want = D3DLOCK_NOOVERWRITE;
+  } else if (ret == kRetEffectVb) {
+    want = D3DLOCK_DISCARD;
+  } else if (ret == kRetBatchVbWrap) {
+    g_append[0] = {self, 0};
+    return flags;
+  } else {
+    return flags;
+  }
+  if (track >= 0 && (flags & D3DLOCK_DISCARD)) {  // the IB's wrap shares the append's call
+    g_append[track] = {self, 0};
+    return flags;
+  }
+  if (flags != 0) return flags;
+  if (!(BufferUsage(self) & D3DUSAGE_DYNAMIC)) {
+    g_lock_not_dynamic.fetch_add(1, std::memory_order_relaxed);
+    return flags;
+  }
+  if (track >= 0) {
+    AppendTrack& t = g_append[track];
+    if (t.buffer != self) {
+      t = {self, offset};  // first append seen on this buffer: no wrap seen yet, keep stock
+      return flags;
+    }
+    if (offset < t.last) {
+      g_append_back.fetch_add(1, std::memory_order_relaxed);
+      t.last = offset;
+      return flags;
+    }
+    t.last = offset;
+  }
+  g_lock_changed.fetch_add(1, std::memory_order_relaxed);
+  return want;
+}
+
+// Lock time by caller, for the frame-time log ([Debug] frame_stats >= 1).
+struct LockSite {
+  std::atomic<uintptr_t> ret{0};
+  std::atomic<uint32_t> n{0}, flags_in{0}, flags_out{0}, usage{0};
+  std::atomic<int64_t> ticks{0};
+};
+constexpr int kLockSites = 32;
+LockSite g_lock_sites[kLockSites];
+std::atomic<uint32_t> g_lock_sites_full{0};
+
+void CountLock(void* self, uintptr_t ret, DWORD in, DWORD out, int64_t ticks) {
+  for (LockSite& s : g_lock_sites) {
+    uintptr_t cur = s.ret.load(std::memory_order_acquire);
+    if (cur == 0) {
+      if (s.ret.compare_exchange_strong(cur, ret)) {
+        s.usage.store(BufferUsage(self), std::memory_order_relaxed);
+        cur = ret;
+      }
+    }
+    if (cur != ret) continue;
+    s.n.fetch_add(1, std::memory_order_relaxed);
+    s.ticks.fetch_add(ticks, std::memory_order_relaxed);
+    s.flags_in.fetch_or(in, std::memory_order_relaxed);
+    s.flags_out.fetch_or(out, std::memory_order_relaxed);
+    return;
+  }
+  g_lock_sites_full.fetch_add(1, std::memory_order_relaxed);
+}
+
+void ReportLockSites(double secs) {
+  static const double freq = [] {
+    LARGE_INTEGER f;
+    QueryPerformanceFrequency(&f);
+    return static_cast<double>(f.QuadPart);
+  }();
+  struct Row {
+    uintptr_t ret;
+    uint32_t n, in, out, usage;
+    int64_t ticks;
+  };
+  Row rows[kLockSites];
+  int count = 0;
+  int64_t total = 0;
+  uint32_t locks = 0;
+  for (LockSite& s : g_lock_sites) {
+    const uintptr_t ret = s.ret.load();
+    if (!ret) break;
+    Row r{ret, s.n.exchange(0), s.flags_in.exchange(0), s.flags_out.exchange(0), s.usage.load(), s.ticks.exchange(0)};
+    if (!r.n) continue;
+    total += r.ticks;
+    locks += r.n;
+    rows[count++] = r;
+  }
+  const uint32_t changed = g_lock_changed.exchange(0), back = g_append_back.exchange(0),
+                 not_dyn = g_lock_not_dynamic.exchange(0), full = g_lock_sites_full.exchange(0);
+  if (!count) return;
+  std::sort(rows, rows + count, [](const Row& a, const Row& b) { return a.ticks > b.ticks; });
+  LOG("pacing:   buffer locks: %u in %.1f s, %.2f ms per second; fast_buffer_locks=%u changed %u, kept "
+      "(append below the last) %u, not dynamic %u%s",
+      locks, secs, total * 1000.0 / freq / secs, config::Get().fast_buffer_locks, changed, back, not_dyn,
+      full ? ", some callers not listed (table full)" : "");
+  for (int i = 0; i < count && i < 8; ++i) {
+    const Row& r = rows[i];
+    LOG("pacing:     from %p: %u locks, %.2f ms per second (%.1f us each), flags %#lx -> %#lx, usage %#lx%s",
+        reinterpret_cast<void*>(r.ret), r.n, r.ticks * 1000.0 / freq / secs, r.ticks * 1e6 / freq / r.n,
+        static_cast<unsigned long>(r.in), static_cast<unsigned long>(r.out), static_cast<unsigned long>(r.usage),
+        r.ret == kRetBatchVb    ? " (batch VB append)"
+        : r.ret == kRetBatchIb  ? " (batch IB append / wrap)"
+        : r.ret == kRetBatchVbWrap ? " (batch VB wrap)"
+        : r.ret == kRetEffectVb ? " (effect VB)"
+                                : "");
+  }
+}
+
 template <int N>
 HRESULT STDMETHODCALLTYPE Hook_BufferLock(void* self, UINT offset, UINT size, void** data, DWORD flags) {
+  const uintptr_t ret = reinterpret_cast<uintptr_t>(_ReturnAddress());
+  const DWORD use = g_lock_sites_known && config::Get().fast_buffer_locks ? FastLockFlags(self, ret, offset, flags)
+                                                                           : flags;
+  if (pacing::Level() == 0) return o_lock[N](self, offset, size, data, use);
   pacing::GameScope timed(pacing::kD3dLock);
-  return o_lock[N](self, offset, size, data, flags);
+  const int64_t t0 = pacing::Now();
+  const HRESULT hr = o_lock[N](self, offset, size, data, use);
+  CountLock(self, ret, flags, use, pacing::Now() - t0);
+  return hr;
 }
 constexpr PFN_BufferLock kLockHooks[kMaxLockImpl] = {&Hook_BufferLock<0>, &Hook_BufferLock<1>, &Hook_BufferLock<2>,
                                                      &Hook_BufferLock<3>, &Hook_BufferLock<4>, &Hook_BufferLock<5>};
@@ -594,7 +761,7 @@ void WatchBufferLock(void* buffer, const char* kind, DWORD usage, D3DPOOL pool) 
   const int n = g_lock_impls++;
   g_lock_impl[n] = fn;
   const bool ok = hooks::Detour(fn, reinterpret_cast<void*>(kLockHooks[n]), reinterpret_cast<void**>(&o_lock[n]),
-                                "buffer Lock (timing)");
+                                "buffer Lock");
   LOG("d3d9: %s buffer Lock implementation %d at %p (first seen with usage %#lx, pool %d): %s", kind, n, fn, usage,
       static_cast<int>(pool), ok ? "timed as d3d lock" : "NOT timed");
 }
@@ -628,11 +795,17 @@ HRESULT STDMETHODCALLTYPE Hook_CreateVertexShader(IDirect3DDevice9* dev, const D
 }
 
 void HookDeviceTiming(IDirect3DDevice9* dev) {
+  // The buffer hooks also carry fast_buffer_locks (live), so they go in on the supported exe even
+  // with frame_stats=0; everything else here is timing only.
+  g_lock_sites_known = game::IsSupportedBuild();
+  if (pacing::Level() != 0 || g_lock_sites_known) {
+    hooks::DetourVtable(dev, kDev_CreateVertexBuffer, &Hook_CreateVertexBuffer,
+                        reinterpret_cast<void**>(&o_CreateVertexBuffer), "IDirect3DDevice9::CreateVertexBuffer");
+    hooks::DetourVtable(dev, kDev_CreateIndexBuffer, &Hook_CreateIndexBuffer,
+                        reinterpret_cast<void**>(&o_CreateIndexBuffer), "IDirect3DDevice9::CreateIndexBuffer");
+    pacing::AddExtraReport(&ReportLockSites);
+  }
   if (pacing::Level() == 0) return;
-  hooks::DetourVtable(dev, kDev_CreateVertexBuffer, &Hook_CreateVertexBuffer,
-                      reinterpret_cast<void**>(&o_CreateVertexBuffer), "IDirect3DDevice9::CreateVertexBuffer (timing)");
-  hooks::DetourVtable(dev, kDev_CreateIndexBuffer, &Hook_CreateIndexBuffer,
-                      reinterpret_cast<void**>(&o_CreateIndexBuffer), "IDirect3DDevice9::CreateIndexBuffer (timing)");
   hooks::DetourVtable(dev, kDev_CreateVertexShader, &Hook_CreateVertexShader,
                       reinterpret_cast<void**>(&o_CreateVertexShader), "IDirect3DDevice9::CreateVertexShader (timing)");
 }

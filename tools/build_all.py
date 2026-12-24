@@ -1,7 +1,9 @@
 """Rebuild the overhaul's mods\\ folder from the player's own game files: one command over the converters.
 
     python -I tools/build_all.py --pc "<PC game folder>" --ps2-iso "<PS2 ISO or a folder with its root files>"
-           [--x360-iso <ISO or folder>] [--jp-voices <Japanese PC game folder>] [--ffmpeg <ffmpeg.exe>] --out "<game>\\mods"
+           [--x360-iso <ISO or folder>] [--jp-voices <Japanese PC game folder>] [--jp-ps2 <Japanese PS2 disc>]
+           [--empires-iso <PS3 disc> --mod-base <folder> --mod-textures <folder>]
+           [--ffmpeg <ffmpeg.exe>] --out "<game>\\mods"
            [--work <folder>] [--components maps,scenario,...] [--steps id,...] [--force id,...]
            [--plan] [--verify] [--allow-gpu] [--pack-art]
 
@@ -25,7 +27,7 @@ Scripts under tools/stage and tools/scenario run from their own folder without -
 siblings); all others run with -I (so PYTHONHASHSEED=0, set for all, reaches only the former). All run with
 -B -X utf8. After a step, its outputs are copied from WORK into --out.
 
---extracted DIR reuses an existing extracted tree (DIR/pc, ps2, ps2_disc, jp_pc) through directory
+--extracted DIR reuses an existing extracted tree (DIR/pc, ps2, ps2_disc, jp_pc, ps2_jp) through directory
 junctions instead of the extraction steps: for development and the reproducibility checks. The junction
 targets are only read. Never delete a WORK folder with a recursive tool that follows junctions; remove the
 junctions (rmdir) first.
@@ -42,6 +44,11 @@ File classes (tools/manifest.tsv, written by tools/build_manifest.py):
     gpu         Real-ESRGAN output or built from it (textures, hi-res UI art, briefing ground, movie 254):
                 presence and size reported; not reproducible bit for bit across GPUs/drivers
     copy        straight copy from a disc (360 movies): size must match
+
+The components mod_effects and mod_menghuo (the installer's Mods tab, tools/manager/mgr_mods.py) are not part of a
+normal build and have no rows in the manifest: their outputs depend on what else is installed. They read the
+tables they change from --mod-base, a folder laid out like mods\\ with the files as they are without the mod, and
+hi-res textures from --mod-textures. --out must be a folder of its own, not the game's mods folder.
 Standard library only.
 """
 import argparse
@@ -89,6 +96,9 @@ TEX_CATS = ['officer', 'weapon', 'ui_portrait', 'ui_banner', 'ui_menu', 'ui_font
 STALE = {'ps2/stage/briefing/S%02d-%s.bin' % (k + 1, f): 'extracted/port/stage_maps/ps2_%02d/S%02d-%s.bin' % (k, k + 1, f)
          for k in NEW_K for f in ('BriefingGround', 'HeightMap')}
 IGNORE = ['textures/*.bak', 'textures/*.pre-*']
+# files of a normal build that the guest characters (mod_*) replace with their own version: see build_manifest.py
+MOD_SHARED = ('action/unit/motion/BulletData.bin', 'action/weapon/model/WeaponModelData.bin', 'effect/efffix.bin',
+              'ui/name_e.lzp', 'ui/station_e.lzp')
 # path class rules (first match wins; default 'hash')
 CLASS_RULES = [
     ('movie/movie254.wmv', 'gpu'),
@@ -97,12 +107,16 @@ CLASS_RULES = [
     ('textures/*', 'gpu'), ('renbu_aura/*', 'hash'),
     ('sound/voice/voice.bin', 'encoder'), ('sound/voice_jp/voice.bin', 'encoder'),
     ('sound/voice/voiceidx.bin', 'encoder'), ('sound/voice_jp/voiceidx.bin', 'encoder'),
+    ('sound/se_jp/*', 'encoder'),
     ('bgm/BGMLink.g1l', 'encoder'),
     ('ps2/ui/battle/btl*_e.lzp', 'gpu'), ('ui/camp_e.lzp', 'gpu'), ('ui/chara/*', 'gpu'),
     ('ui/narration/chara*.lzp', 'gpu'), ('ui/stsel_e.lzp', 'gpu'), ('ps2/stage/briefing/*-BriefingGround.g1t', 'gpu'),
-    ('ui/station_e.lzp', 'hash-fonts'), ('ui/snsel_e.lzp', 'hash-fonts'), ('ui/narration/narration_e.lzp', 'hash-fonts'),
+    ('ui/battle/btl*_e.lzp', 'hash-fonts'), ('ui/station_e.lzp', 'hash-fonts'), ('ui/snsel_e.lzp', 'hash-fonts'), ('ui/narration/narration_e.lzp', 'hash-fonts'),
     ('ui/name_e.lzp', 'hash-fonts'),
 ]
+
+
+SIDE_BANNERS = (2, 5, 6, 9, 10, 16, 18)     # stock battles with a PS2 scenario (SIDES in tools/ui/battle_banners.py)
 
 
 def file_class(rel):
@@ -115,8 +129,8 @@ def file_class(rel):
 class Step:
     """One pipeline step.
     cmds:    list of commands; a command is (script under tools/, [args]) or ('@func', name) for a built-in.
-             Args may use {work} {pc} {ps2} {x360} {jp} {ffmpeg} {out} {py}.
-    needs:   user inputs/tools the step requires (pc, ps2, x360, jp, ffmpeg, bash, gpu, fonts).
+             Args may use {work} {pc} {ps2} {x360} {jp} {jp_ps2} {empires} {mod_base} {mod_textures} {ffmpeg} {out} {py}.
+    needs:   user inputs/tools the step requires (pc, ps2, x360, jp, jp_ps2, empires, mod_base, ffmpeg, bash, gpu, fonts).
     deps:    step ids that must run first.
     install: [(source under WORK, destination under --out)]; a source ending in '/' copies the whole tree.
     same:    [(file under WORK, file under --out)] that must be byte-identical for the step to count as up to date
@@ -159,6 +173,27 @@ def steps():
              status='wired', note='--jp-voices is the installed Japanese PC game folder (LINKDATA entries 3 + 1570 are '
              'taken out by audio/jp_extract.py) or a folder with voice_jp.bin + voiceidx_jp.bin. Not run on a real '
              'Japanese install here (the one source was an installer stream, docs/re/voices.md)'))
+    add(Step('base.ps2_jp', 'base', [('audio/jp_extract.py', ['ps2extract', '{jp_ps2}', '{work}/extracted/ps2_jp'])],
+             needs=['jp_ps2'], outs=['extracted/ps2_jp/LINKVOI.BIN'],
+             note='--jp-ps2 is the Japanese PS2 disc (Shin Sangoku Musou 5 Special, either disc image, or a folder with '
+             'LINKVOI.IDX/.BIN): only its voice archive is copied, for the Japanese PS2-only lines'))
+    # the sound-effect banks, for the Japanese battle shouts (se_jp). A Japanese source without one is not an error:
+    # jp_extract says so and writes nothing, and the shouts stay English
+    add(Step('base.pc_se', 'base', [('linkdata/linkdata.py', ['extract', '--pc', '{pc}', '-o', '{work}/extracted/pc',
+                                                            '--ids', '1,2'])],
+             needs=['pc'], outs=['extracted/pc/sound/se/se.bin'],
+             note='only the stock sound-effect index and bank (entries 1 and 2); the same bytes base.pc writes'))
+    add(Step('base.jp_se', 'base', [('audio/jp_extract.py', ['seextract', '{jp}', '{work}/extracted/jp_pc/se'])],
+             needs=['jp'], outs=['extracted/jp_pc/se/se_jp.bin'],
+             note='the sound-effect bank of the Japanese PC release, found in LINKDATA by its content (or ready-made '
+             'se_jp.bin + seidx_jp.bin). Checked on the real Japanese LINKDATA'))
+    add(Step('base.ps2_jp_se', 'base', [('audio/jp_extract.py', ['ps2seextract', '{jp_ps2}', '{work}/extracted/ps2_jp'])],
+             needs=['jp_ps2'], outs=['extracted/ps2_jp/LINKSE.BIN'],
+             note='LINKSE.IDX/.BIN of the Japanese PS2 disc (16 MB; on both discs, the same file)'))
+    add(Step('base.pc_mods', 'base', [('linkdata/linkdata.py', ['extract', '--pc', '{pc}', '-o', '{work}/extracted/pc',
+                                                              '--ids', '1,2,4-160,1191-1300,1539-1570'])],
+             needs=['pc'], outs=['extracted/pc/action/unit/motion/BulletData.bin'],
+             note='280 MB: the stock files the character mods read; the same bytes base.pc writes'))
     # --- PS2 maps 24-28 (ps2_maps.md §16.8 order; the docs' older §9.1/§13.1 order put layout first) ----------
     base = ['base.pc', 'base.ps2']
     # the terrain reads the objects-only layout of OBJ_K (sdf_compile.objects_dir: the floors its rail pins stay
@@ -225,6 +260,9 @@ def steps():
     add(Step('ui.names', 'ui', [('ui/battle_banners.py', ['names'])], deps=base, needs=['fonts'],
              outs=[P('ui', 'snsel_e.lzp'), P('ui', 'narration', 'narration_e.lzp')], status='verified',
              note='prefers an installed snsel/narration pack in --out (DW6_MODS) as its base'))
+    add(Step('ui.sides', 'ui', [('ui/battle_banners.py', ['sides'])], deps=base, needs=['fonts'],
+             outs=[P('ui', 'battle_sides', 'btl%02d_e.lzp' % n) for n in SIDE_BANNERS],
+             note='the winner shown after the PS2 scenarios on stock battles (battle_ids.md 12)'))
     add(Step('ui.station', 'ui', [('ui/station_banners.py', [])], deps=base, needs=['fonts'],
              outs=[P('ui', 'mods', 'ui', 'station_e.lzp')], status='verified'))
     add(Step('ui.officer', 'ui', [('ui/officer_names.py', ['build'])], deps=base, needs=['fonts'],
@@ -290,11 +328,54 @@ def steps():
     add(Step('voice_jp', 'voice_jp', [('audio/voice_port.py', ['jpbank'])], deps=['voice', 'base.jp'], needs=['jp'],
              outs=[P('audio', 'mods', 'sound', 'voice_jp', 'voice.bin')],
              same=[(P('audio') + '/' + jp_idx, jp_idx[5:])],
-             note='on the built English bank: JP ids 0-4015 + the English PS2 lines (the PS2 disc has no Japanese track)'))
+             note='on the built English bank: JP ids 0-4015 + the English PS2 lines (the US PS2 disc has no Japanese '
+             'track; voice_jp.ps2jp takes them from the Japanese PS2 disc)'))
+    add(Step('voice_jp.ps2jp', 'voice_jp_ps2', [('audio/voice_port.py', ['jpbank', '--jp-ps2', '{work}/extracted/ps2_jp',
+                                                                        '--ffmpeg', '{ffmpeg}', '--out', '{work}/' + P('audio_jpps2')])],
+             deps=['voice', 'base.jp', 'base.ps2_jp'], needs=['jp', 'jp_ps2', 'ffmpeg'],
+             outs=[P('audio_jpps2', 'mods', 'sound', 'voice_jp', 'voice.bin')],
+             same=[(P('audio_jpps2') + '/' + jp_idx, jp_idx[5:])],
+             note='voice_jp with the PS2-only lines in Japanese, converted from the Japanese PS2 disc (English per clip '
+             'where one is unusable); the same ids and count'))
     add(Step('voice_jp.pc', 'voice_jp_pc', [('audio/voice_port.py', ['jpbank', '--pc-only', '--out', '{work}/' + P('audio_pc')])],
              deps=['base.pc_voice', 'base.jp'], needs=['jp'], outs=[P('audio_pc', 'mods', 'sound', 'voice_jp', 'voice.bin')],
              same=[(P('audio_pc') + '/' + jp_idx, jp_idx[5:])],
              note='without a PS2 disc: on the stock English bank, JP ids 0-4015 only (no ffmpeg, no PS2 data)'))
+    # Without the Japanese PC release: every Japanese clip from the Japanese PS2 disc (voices.md, "Japanese voices
+    # from the PS2 disc alone"). With both, the PC release's clips win (voice_jp / voice_jp.ps2jp / voice_jp.pc).
+    jp_ps2_only = ['jpbank', '--jp-ps2-only', '--jp-ps2', '{work}/extracted/ps2_jp', '--ffmpeg', '{ffmpeg}']
+    add(Step('voice_jp.ps2only', 'voice_jp_ps2only', [('audio/voice_port.py', jp_ps2_only + ['--out', '{work}/' + P('audio_jpps2only')])],
+             deps=['voice', 'base.ps2_jp'], needs=['jp_ps2', 'ffmpeg'],
+             outs=[P('audio_jpps2only', 'mods', 'sound', 'voice_jp', 'voice.bin')],
+             same=[(P('audio_jpps2only') + '/' + jp_idx, jp_idx[5:])],
+             note='no Japanese PC release: on the built English bank, ids 0-4015 and the PS2-only lines all converted '
+             'from the Japanese PS2 disc (22 kHz source; English for 8 ids that are another take, and per clip where '
+             'one is unusable); the ids and count of voice_jp'))
+    add(Step('voice_jp.ps2only_pc', 'voice_jp_ps2only_pc',
+             [('audio/voice_port.py', jp_ps2_only + ['--pc-only', '--out', '{work}/' + P('audio_jpps2only_pc')])],
+             deps=['base.pc_voice', 'base.ps2_jp'], needs=['pc', 'jp_ps2', 'ffmpeg'],
+             outs=[P('audio_jpps2only_pc', 'mods', 'sound', 'voice_jp', 'voice.bin')],
+             same=[(P('audio_jpps2only_pc') + '/' + jp_idx, jp_idx[5:])],
+             note='no Japanese PC release and no PS2 voices: on the stock English bank, ids 0-4015 converted from the '
+             'Japanese PS2 disc (the ids and count of voice_jp.pc; no US PS2 disc needed)'))
+    # Japanese battle shouts and grunts (voices.md, "Battle shouts and grunts"): the stock sound-effect bank with the
+    # voice clips replaced; the same for every voice_jp variant, only the sources differ
+    for sid, comp, srcs, needs, deps, note in (
+            ('se_jp', 'se_jp', ['jp_pc', 'jp_ps2'], ['jp', 'jp_ps2'], ['base.jp_se', 'base.ps2_jp_se'],
+             'both Japanese sources: per clip the PC release, then the PS2 disc (with ffmpeg), then English'),
+            ('se_jp.pc', 'se_jp_pc', ['jp_pc'], ['jp'], ['base.jp_se'],
+             'the Japanese PC release alone: its clips as they are (no ffmpeg)'),
+            ('se_jp.ps2', 'se_jp_ps2', ['jp_ps2'], ['jp_ps2', 'ffmpeg'], ['base.ps2_jp_se'],
+             'the Japanese PS2 disc alone: 680 of the 755 clips of the officers and soldiers (18 / 11 kHz source, '
+             'soxr to 48 kHz), the rest English')):
+        root = P('audio_' + comp)
+        args = ['build', '--pc-se', '{work}/extracted/pc/sound/se', '--out', '{work}/' + root]
+        args += ['--jp-pc', '{work}/extracted/jp_pc/se'] if 'jp_pc' in srcs else []
+        args += ['--jp-ps2', '{work}/extracted/ps2_jp', '--ffmpeg', '{ffmpeg}'] if 'jp_ps2' in srcs else []
+        add(Step(sid, comp, [('audio/se_port.py', args)], deps=['base.pc_se'] + deps, needs=['pc'] + needs,
+                 install=[(root + '/mods/sound/se_jp/' + n + '?', 'sound/se_jp/' + n) for n in ('seidx.bin', 'se.bin')],
+                 same=[(root + '/mods/sound/se_jp/se.bin', 'sound/se_jp/se.bin')],
+                 outs=[root + '/mods/sound/se_jp/se.bin'], note=note))
     add(Step('bgm', 'bgm', [('bgm/ps2bgm.py', ['wav', '40', '41', '42']), ('bgm/g1l.py', ['build', '--ffmpeg', '{ffmpeg}'])],
              deps=['base.ps2_disc'], needs=['pc', 'ffmpeg'], outs=[P('bgm', 'BGMLink.g1l')],
              note='reads the stock bgm/BGMLink.g1l from the game folder'))
@@ -325,6 +406,21 @@ def steps():
              install=[('extracted/upscale/out/textures/', 'textures/'), ('extracted/upscale/out/renbu_aura/', 'renbu_aura/')],
              note='inventory reads the installed port banks from --out, so maps/ui/moveset must be installed first; '
              'or take textures\\ from the download pack. Then rerun ui.officer for textures/9871ba54'))
+    # --- guest characters (manager/mgr_mods.py): each step writes a mods tree of its own -------------------------------
+    pc, emp = '{work}/extracted/pc', '{empires}'
+    six = P('guests', 'six_effects', 'mods')
+    add(Step('six.effects', 'mod_effects', [('ps3/effects_ps3.py', [emp, pc, '{mod_base}', '{work}/' + six])],
+             needs=['pc', 'empires', 'mod_base'], deps=['base.pc_mods'], install=[(six + '/', '')],
+             note='bullet table and effect bank'))
+    for sid, script, args, need in (
+            ('kit', 'ps3/menghuo_kit.py', [emp, pc, '{mod_base}'], ['empires']),
+            ('art', 'ps3/menghuo_art.py', ['--textures', '{mod_textures}', emp, pc, '{mod_base}'], ['empires']),
+            ('names', 'ui/officer_names.py', ['guest', '{mod_base}/ui/name_e.lzp', '{mod_textures}'], []),
+            ('skills', 'ps3/menghuo_skills.py', [pc], []),
+            ('voice', 'ps3/menghuo_voice.py', [emp, pc, '{ffmpeg}'], ['empires', 'ffmpeg'])):
+        o = P('guests', 'menghuo', sid)
+        add(Step('menghuo.' + sid, 'mod_menghuo', [(script, args + ['{work}/' + o])], needs=['pc', 'mod_base'] + need,
+                 deps=['base.pc_mods'], install=[(o + '/', '')]))
     # --- install mapping ------------------------------------------------------------------------------------------
     ins = {s.id: s for s in S}
     fams = new_map_families()
@@ -355,6 +451,7 @@ def steps():
     ins['ui.viewdata'].install.append((P('common', 'viewdata.bin'), 'common/viewdata.bin'))
     ins['ui.names'].install += [(P('ui', 'snsel_e.lzp'), 'ui/snsel_e.lzp'),
                                 (P('ui', 'narration', 'narration_e.lzp'), 'ui/narration/narration_e.lzp')]
+    ins['ui.sides'].install += [(P('ui', 'battle_sides', 'btl%02d_e.lzp' % n), 'ui/battle/btl%02d_e.lzp' % n) for n in SIDE_BANNERS]
     ins['ui.station'].install.append((P('ui', 'mods', 'ui', 'station_e.lzp'), 'ui/station_e.lzp'))
     ins['ui.officer'].install += [(P('ui', 'name_e.lzp'), 'ui/name_e.lzp'),
                                   (P('textures', '9871ba54_dxt5_1024x512.dds') + '?', 'textures/9871ba54_dxt5_1024x512.dds')]
@@ -371,6 +468,9 @@ def steps():
     ins['voice'].install += [(P('audio', 'mods', 'sound', 'voice') + '/', 'sound/voice/')]
     ins['voice_jp'].install += [(P('audio', 'mods', 'sound', 'voice_jp') + '/', 'sound/voice_jp/')]
     ins['voice_jp.pc'].install += [(P('audio_pc', 'mods', 'sound', 'voice_jp') + '/', 'sound/voice_jp/')]
+    ins['voice_jp.ps2jp'].install += [(P('audio_jpps2', 'mods', 'sound', 'voice_jp') + '/', 'sound/voice_jp/')]
+    ins['voice_jp.ps2only'].install += [(P('audio_jpps2only', 'mods', 'sound', 'voice_jp') + '/', 'sound/voice_jp/')]
+    ins['voice_jp.ps2only_pc'].install += [(P('audio_jpps2only_pc', 'mods', 'sound', 'voice_jp') + '/', 'sound/voice_jp/')]
     ins['bgm'].install.append((P('bgm', 'BGMLink.g1l'), 'bgm/BGMLink.g1l'))
     ins['movies.ps2'].install.append((P('movie_mods', 'mods', 'movie') + '/', 'movie/'))
     return S
@@ -492,13 +592,19 @@ class Ctx:
         self.ps2 = os.path.abspath(a.ps2_iso) if a.ps2_iso else None
         self.x360 = os.path.abspath(a.x360_iso) if a.x360_iso else None
         self.jp = os.path.abspath(a.jp_voices) if a.jp_voices else None
+        self.jp_ps2 = os.path.abspath(a.jp_ps2) if a.jp_ps2 else None
+        self.empires = os.path.abspath(a.empires_iso) if a.empires_iso else None
+        self.mod_base = os.path.abspath(a.mod_base) if a.mod_base else None
+        self.mod_textures = os.path.abspath(a.mod_textures) if a.mod_textures else None
         self.ffmpeg = find_ffmpeg(a.ffmpeg)
         self.ran = set()
         self.log = None
 
     def fmt(self, s):
         return s.format(work=self.work, pc=self.pc or '<--pc>', ps2=self.ps2 or '<--ps2-iso>', x360=self.x360 or '<--x360-iso>',
-                        jp=self.jp or '<--jp-voices>', ffmpeg=self.ffmpeg or '<ffmpeg>', out=self.out or '<--out>',
+                        jp=self.jp or '<--jp-voices>', jp_ps2=self.jp_ps2 or '<--jp-ps2>',
+                        empires=self.empires or '<--empires-iso>', mod_base=self.mod_base or '<--mod-base>',
+                        mod_textures=self.mod_textures or '<--mod-textures>', ffmpeg=self.ffmpeg or '<ffmpeg>', out=self.out or '<--out>',
                         py=sys.executable)
 
     def env(self, jobs=None):
@@ -522,6 +628,7 @@ class Ctx:
 
     def have(self, need):
         return {'pc': bool(self.pc), 'ps2': bool(self.ps2), 'x360': bool(self.x360), 'jp': bool(self.jp),
+                'jp_ps2': bool(self.jp_ps2), 'empires': bool(self.empires), 'mod_base': bool(self.mod_base),
                 'ffmpeg': bool(self.ffmpeg), 'bash': bool(find_bash()), 'gpu': self.a.allow_gpu,
                 'fonts': not missing_fonts()}[need]
 
@@ -678,7 +785,14 @@ STEP_JOBS = 3            # steps run side by side (DW6_STEP_JOBS); 1 runs them o
 # for every step declared before them.
 AFTER = {
     'base.pc_voice': ('base.pc',),      # both write extracted/pc/sound/voice/voice.bin + voiceidx.bin (same bytes)
+    'base.pc_se': ('base.pc', 'base.pc_voice'),     # the same for sound/se/; one writer in extracted/pc at a time
+    'base.pc_mods': ('base.pc', 'base.pc_voice', 'base.pc_se'),
+    'base.jp_se': ('base.jp',), 'base.ps2_jp_se': ('base.ps2_jp',),     # and in jp_pc, ps2_jp
+    'se_jp.pc': ('se_jp',), 'se_jp.ps2': ('se_jp', 'se_jp.pc'),       # all install sound/se_jp/
     'voice_jp.pc': ('voice_jp',),       # both install sound/voice_jp/ (the manager selects one; the CLI can take both)
+    'voice_jp.ps2jp': ('voice_jp', 'voice_jp.pc'),     # the third variant of sound/voice_jp/
+    'voice_jp.ps2only': ('voice_jp', 'voice_jp.pc', 'voice_jp.ps2jp'),                         # the fourth
+    'voice_jp.ps2only_pc': ('voice_jp', 'voice_jp.pc', 'voice_jp.ps2jp', 'voice_jp.ps2only'),  # the fifth
     # read the PS2 ELF, extracted/ps2_disc/SLUS_217.74 (base.ps2_disc), without depending on it
     'scn.new_maps': ('base.ps2_disc',), 'scn.seven': ('base.ps2_disc',), 'scn.merge03': ('base.ps2_disc',),
     'text.story': ('base.ps2_disc',),
@@ -691,13 +805,15 @@ AFTER = {
 # with the longest estimated chain still ahead of it starts first, so the terrain chain is never queued behind
 # steps that have slack. Other steps count 1 s.
 EST = {'base.pc': 20, 'maps.sdf': 780, 'maps.layout': 65, 'maps.cells': 20, 'maps.briefing': 50, 'ui.names': 75,
-       'ui.station': 35, 'ui.art': 300, 'moveset.bones': 140, 'moveset.anim': 40, 'voice': 45, 'bgm': 21,
-       'movies.x360': 30, 'movies.ps2': 180}
+       'ui.station': 35, 'ui.sides': 90, 'ui.art': 300, 'moveset.bones': 140, 'moveset.anim': 40, 'voice': 45, 'voice_jp.ps2jp': 40,
+       'voice_jp.ps2only': 300, 'voice_jp.ps2only_pc': 280, 'bgm': 21,
+       'se_jp': 10, 'se_jp.pc': 5, 'se_jp.ps2': 15,
+       'movies.x360': 30, 'movies.ps2': 180, 'menghuo.art': 15}
 
 # steps with their own worker pools (they read DW6_JOBS: sdf_compile / stage_layout, bonemap, convert_movies). When
 # several can run side by side, each gets an equal share of DW6_JOBS (default: CPUs - 1), so the pools add up to
 # about the machine instead of a multiple of it. Their bytes do not depend on the worker count.
-POOLED = ('maps.sdf', 'maps.layout', 'moveset.bones', 'movies.ps2')
+POOLED = ('maps.sdf', 'maps.layout', 'moveset.bones', 'movies.ps2', 'menghuo.art')
 
 
 def step_jobs():
@@ -786,7 +902,7 @@ def run(ctx, sel):
     man = read_manifest()
     os.makedirs(os.path.join(ctx.work, '.build_all', 'logs'), exist_ok=True)
     if ctx.a.extracted:
-        for d in ('pc', 'ps2', 'ps2_disc', 'jp_pc'):
+        for d in ('pc', 'ps2', 'ps2_disc', 'jp_pc', 'ps2_jp'):
             src = os.path.join(ctx.a.extracted, d)
             if os.path.isdir(src):
                 junction(src, os.path.join(ctx.work, 'extracted', d))
@@ -812,7 +928,8 @@ def run(ctx, sel):
 
     def classify(s):
         """None when the step must run; else the line to print (the step is settled)."""
-        if ctx.a.extracted and s.id in ('base.pc', 'base.pc_voice', 'base.ps2', 'base.ps2_disc', 'base.jp'):
+        if ctx.a.extracted and s.id in ('base.pc', 'base.pc_voice', 'base.ps2', 'base.ps2_disc', 'base.jp', 'base.ps2_jp',
+                                        'base.pc_se', 'base.pc_mods', 'base.jp_se', 'base.ps2_jp_se'):
             return '[skip] %-20s provided by --extracted' % s.id
         if s.id == 'ui.art' and ctx.a.pack_art:
             return '[skip] %-20s the texture pack installed with this build supplies these files (--pack-art)' % s.id
@@ -942,8 +1059,9 @@ def verify(ctx, sel, man=None, quiet=False):
     return bad
 
 
-COMPONENTS = ['base', 'maps', 'scenario', 'text', 'ui', 'ui_hires', 'moveset', 'voice', 'voice_jp', 'voice_jp_pc', 'bgm',
-              'movies_x360', 'movies_ps2', 'textures']
+COMPONENTS = ['base', 'maps', 'scenario', 'text', 'ui', 'ui_hires', 'moveset', 'voice', 'voice_jp', 'voice_jp_pc', 'voice_jp_ps2',
+              'voice_jp_ps2only', 'voice_jp_ps2only_pc', 'se_jp', 'se_jp_pc', 'se_jp_ps2', 'bgm',
+              'movies_x360', 'movies_ps2', 'textures', 'mod_effects', 'mod_menghuo']
 DEFAULT_COMPONENTS = ['maps', 'scenario', 'text', 'ui', 'moveset', 'voice', 'bgm']
 
 
@@ -957,14 +1075,25 @@ def main(argv=None):
                     '(optional: 720p movies 000-191)')
     ap.add_argument('--jp-voices', '--jp-pc', dest='jp_voices',
                     help='the Japanese PC game folder (LINKDATA.IDX/.BIN), or a folder with voice_jp.bin + '
-                    'voiceidx_jp.bin (optional: Japanese voices)')
+                    'voiceidx_jp.bin, and se_jp.bin + seidx_jp.bin for the battle shouts (optional: Japanese voices)')
+    ap.add_argument('--jp-ps2', help='the Japanese PS2 disc, Shin Sangoku Musou 5 Special: either disc image, or a folder '
+                    'with its LINKVOI.IDX/.BIN and LINKSE.IDX/.BIN (optional: with --jp-voices and --ps2-iso, the PS2-only lines of the '
+                    'Japanese voices in Japanese; without --jp-voices, the whole Japanese bank from this disc)')
+    ap.add_argument('--empires-iso', help='the PS3 disc of Dynasty Warriors 6: Empires (BLES-00540), decrypted image or a '
+                    'folder with its LINKDATA.IDX/.BIN (only for mod_effects and mod_menghuo)')
+    ap.add_argument('--mod-base', help='mod_*: the tables and menu sheets the mod changes, as they are without it '
+                    '(laid out like mods\\)')
+    ap.add_argument('--mod-textures', help='mod_*: the folder with the installed hi-res textures')
     ap.add_argument('--ffmpeg', help='ffmpeg.exe (else the release\'s bin\\ffmpeg.exe, PATH, external/ffmpeg, msys64)')
     ap.add_argument('--out', help='the mods folder to build, e.g. "<game>\\mods"')
     ap.add_argument('--work', help='work folder (default: <--pc>\\%s\\work, as the manager uses)' % INSTALL_DIR)
-    ap.add_argument('--extracted', help='reuse an existing extracted/ tree (pc, ps2, ps2_disc, jp_pc) via junctions')
+    ap.add_argument('--extracted', help='reuse an existing extracted/ tree (pc, ps2, ps2_disc, jp_pc, ps2_jp) via junctions')
     ap.add_argument('--components', help='comma list of %s (default: %s; jp/x360/textures added when given). '
-                    'voice_jp builds the Japanese bank on the PS2 English bank (with the PS2 lines), voice_jp_pc on the '
-                    'stock one (no PS2 disc)' % (','.join(COMPONENTS), ','.join(DEFAULT_COMPONENTS)))
+                    'voice_jp builds the Japanese bank on the PS2 English bank (with the PS2 lines in English), '
+                    'voice_jp_ps2 the same with the PS2 lines in Japanese (--jp-ps2), voice_jp_pc on the stock one (no PS2 '
+                    'disc); voice_jp_ps2only / voice_jp_ps2only_pc are voice_jp / voice_jp_pc with every Japanese clip '
+                    'from the Japanese PS2 disc (--jp-ps2, no --jp-voices). se_jp / se_jp_pc / se_jp_ps2 are the Japanese '
+                    'battle shouts from both Japanese sources / the PC release / the PS2 disc' % (','.join(COMPONENTS), ','.join(DEFAULT_COMPONENTS)))
     ap.add_argument('--steps', help='run only these step ids (no dependency closure; for development)')
     ap.add_argument('--force', help='comma list of step ids to rerun even when up to date')
     ap.add_argument('--allow-gpu', action='store_true', help='run the Real-ESRGAN steps (textures, hi-res UI art)')
@@ -978,7 +1107,10 @@ def main(argv=None):
     if not a.work and a.pc:
         a.work = os.path.join(a.pc, INSTALL_DIR, 'work')
     comps = a.components.split(',') if a.components else list(DEFAULT_COMPONENTS) + \
-        ([('voice_jp' if a.ps2_iso else 'voice_jp_pc')] if a.jp_voices else []) + (['movies_x360'] if a.x360_iso else []) + (['ui_hires', 'textures'] if a.allow_gpu else [])
+        ([(('voice_jp_ps2' if a.jp_ps2 else 'voice_jp') if a.ps2_iso else 'voice_jp_pc')] if a.jp_voices else
+         [('voice_jp_ps2only' if a.ps2_iso else 'voice_jp_ps2only_pc')] if a.jp_ps2 else []) + \
+        ([('se_jp' if a.jp_ps2 else 'se_jp_pc') if a.jp_voices else 'se_jp_ps2'] if a.jp_voices or a.jp_ps2 else []) + \
+        (['movies_x360'] if a.x360_iso else []) + (['ui_hires', 'textures'] if a.allow_gpu else [])
     bad = set(comps) - set(COMPONENTS)
     if bad:
         raise SystemExit('unknown component(s): %s' % ', '.join(sorted(bad)))

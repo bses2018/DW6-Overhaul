@@ -508,6 +508,9 @@ void LogLimiterMode() {
   }
 }
 
+constexpr int kMaxExtraReports = 4;
+std::atomic<ExtraReport> g_extra_report[kMaxExtraReports] = {};
+
 void Report(int64_t now) {
   const double secs = static_cast<double>(now - g_window_start) / static_cast<double>(g_freq);
   uint32_t loops = 0;
@@ -557,6 +560,8 @@ void Report(int64_t now) {
         static_cast<double>(s.prims) / s.frames / 1e6, Ms(s.cost[kHookWork]) / s.frames,
         Ms(s.cost[kD3dLock]) / s.frames, Ms(s.cost[kSleep]) / s.frames);
   }
+  for (auto& slot : g_extra_report)
+    if (ExtraReport extra = slot.load()) extra(secs);
   if (g_worst.ms > 0)
     LOG("pacing:   worst frame %.2f ms (%s, %.1f s before this line, %u loops, %u ticks): %s; timed: %s", g_worst.ms,
         kScreenNames[g_worst.screen], static_cast<double>(now - g_worst.at) / static_cast<double>(g_freq),
@@ -761,6 +766,14 @@ bool RtssHoldsGameBelow60(double* rtss_fps, double* game_fps) {
   if (rtss_fps) *rtss_fps = g_rtss_fps;
   if (game_fps) *game_fps = game;
   return true;
+}
+
+void AddExtraReport(ExtraReport fn) {
+  for (auto& slot : g_extra_report) {
+    ExtraReport cur = slot.load();
+    if (cur == fn) return;
+    if (!cur && slot.compare_exchange_strong(cur, fn)) return;
+  }
 }
 
 void OnPresent() {

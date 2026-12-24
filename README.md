@@ -10,20 +10,21 @@ Nothing from KOEI's games is included. The overhaul ships its own code and conve
 |---|---|
 | Resolution | The game's own **Options > Display** list holds Native (any shape), 1280x800 (Steam Deck), 1080p, 1920x1200, 2560x1080, 1440p, 3440x1440, 3840x1080, 4K, 5120x1440 and 5K. Resolutions above your monitor's are downsampled (supersampling). |
 | Wide screens | Ultrawide (21:9), super-ultrawide (32:9), 16:10 and Steam Deck show more of the battlefield instead of black bars. The HUD, menus and movies stay in a centred 16:9 frame (or stretch). **Field of view** setting. |
-| Image quality | FXAA or SMAA on the 3D scene (the HUD stays sharp), 16x anisotropic filtering, shadow resolution up to 8192 and stable shadows, longer draw distance and character detail, fog distance, FSR 1 upscaling of the movies. Modern GPUs get the real HIGH graphics preset. |
+| Image quality | FXAA or SMAA on the 3D scene (the HUD stays sharp), optional MSAA of the battle view, 16x anisotropic filtering, shadow resolution up to 8192 and stable shadows, longer draw distance and character detail, fog distance, FSR 1 upscaling of the movies. Modern GPUs get the real HIGH graphics preset. |
 | Frame rate | Battles at your display's refresh rate (120, 144, 240 Hz and up) at normal game speed: the game still updates 60 times a second, and the camera, officers, horses and soldiers are blended between updates. Menus and movies stay at 60. |
 | HDR | RenoDX-based HDR with peak brightness, paper white and highlight settings (needs ReShade, see below). |
 | Controllers | Xbox 360/One/Series, DualShock 4, DualSense, Switch Pro and most others through SDL3: up to 4 pads, hot-plug, rumble, no rebinding. Console button layout by default. Menu prompts show PlayStation, Xbox, Switch or keyboard icons to match the device you used last. |
 | Loading and stability | **Fast loading** (on by default): the game's archive reader no longer pauses after every 1 MB it reads, so stages and menus load in a fraction of the time. Engine fixes: stages with more than 20 areas are read in full, a shadow caster without a model no longer stops the shadows of the rest of the stage, and out-of-range camp and map coordinates are guarded instead of read past the tables. |
 | Gameplay options | Renbu overhaul (Renbu stays at your unlocked maximum, toggle), Musou-full glow on or off, the enraged aura during Tome attacks, and more. |
 | PS2 content | Zhang He, Cao Pi, Taishi Ci, Ling Tong, Ma Chao and Yue Ying with their PS2 movesets and weapons, available from the start as on the PS2 (without the PS2 content they are unlocked the PC way, as in the stock game). Their six Musou modes with story text, art, banners and movies. The five PS2 maps (Jiang Dong, He Bei, Tong Gate, Ru Xu Kou, Jie Ting). The seven PS2 battles on existing maps. The PS2 dialogue at the shared stages. The 24-battle Free Mode. The PS2 voices and battle music. |
+| Mods (optional) | On the manager's own **Mods** tab, from your Dynasty Warriors 6: Empires disc for the PS3. **Meng Huo** as a 42nd playable officer with his own model, two outfits, moveset, skill tree, pictures and English voice; he can start at level 50, or be unlocked in battle. **Empires effects**: the real attack effects of the PS2 characters where the PC game only has a stand-in. |
 | Movies | The Xbox 360 versions of the cutscenes (1280x720, higher bitrate, 5.1 sound) from your 360 disc. |
 | Textures | Optional AI-upscaled textures for stages, officers, weapons, UI and effects (from a download or made on your GPU). |
-| Japanese voices | Optional, from your own copy of the Japanese PC release. No PS2 disc needed. |
+| Japanese voices | Dialogue, battle shouts and grunts. Optional, from your own copy of the Japanese PC release or of the Japanese PS2 disc (either one is enough). No North American PS2 disc needed. |
 
 All settings are in the overhaul's own in-game menu: **click both sticks (L3+R3)** or press **F10**. **LB/RB** switch pages, **left/right** changes a setting, **B** or **Start** closes. Every setting has a help line. With ReShade installed, the same settings are also on the DW6 Overhaul tab of ReShade's menu (**Home**). Settings are saved in `dw6overhaul.ini` in the game folder.
 
-The full feature list, with what each feature needs and how far it has been tested, is in [docs/features.md](docs/features.md).
+The full feature list, with what each feature needs and how far it has been tested, is in [docs/features.md](docs/features.md). Every change to how the engine runs (bug fixes, performance, limits), with addresses and how to find the same code in other Koei games, is in [docs/engine_fixes.md](docs/engine_fixes.md).
 
 ## Requirements
 
@@ -32,7 +33,9 @@ The full feature list, with what each feature needs and how far it has been test
 - **Optional, each unlocks more:**
   - **PS2 disc, North American release (SLUS-21774)**, as an .iso or as a folder with the disc's files. Needed for all PS2 content. Other regions (PAL, Japanese) are not supported: the converters read fixed places in the US disc's program file. Make a full dual-layer dump; without the second layer, everything but the PS2 movies still works. A folder works for everything when it holds both movie files, `LINKMOV0.BIN` and `LINKMOV1.BIN` (the second is on the disc's second layer).
   - **Xbox 360 disc**, as an .iso or as the extracted disc folder (`default.xex` and `movie\`), for the HD movies.
-  - **The Japanese PC release** (Shin Sangoku Musou 5, installed), for the Japanese voices. It works without the PS2 disc; with the PS2 voices, the PS2-only lines are added in English (the PS2 disc has no Japanese track).
+  - **The Japanese PC release** (Shin Sangoku Musou 5, installed), for the Japanese voices. It works without the PS2 disc; with the PS2 voices, the PS2-only lines are added in English unless you also give the Japanese PS2 disc (the North American PS2 disc has no Japanese track).
+  - **The Japanese PS2 disc** (Shin Sangoku Musou 5 Special, either of its two discs, as an .iso or a folder with its files), for the Japanese voices. On its own it is enough: every Japanese line, the original game's and the PS2-only ones, is converted from it. Its voices are 22 kHz, so the PC release sounds clearer: with both, the PC release is used for the original game's lines and the PS2 disc only for the PS2-only lines. The battle shouts come from the same sources; this disc has 680 of the 755, so a few sounds of the generic officers and soldiers stay English. Only its voice and sound files are read; the North American disc is still needed for the PS2 content.
+  - **The Dynasty Warriors 6: Empires disc for the PS3, European release (BLES-00540)**, as a decrypted .iso or a folder with the disc's files, for the Mods tab only. Everything else works without it.
   - **ReShade with full add-on support**, for HDR ([reshade.me](https://reshade.me); not included).
   - **Hi-res textures:** the texture pack download, or a recent GPU plus a few hours to make them yourself.
 - **Disk space:** about 1 GB in the game folder for the PS2 content, plus about 5 GB for the 360 movies, 3 GB for the PS2 movies and 9 GB for the textures. While it installs, the manager also needs about 20 GB of temporary space in `dw6overhaul_install\` inside the game folder, where it converts and assembles the files before copying them into the game. It deletes that space when the install is done. A texture pack is installed straight from the download, without a second copy.
@@ -40,7 +43,7 @@ The full feature list, with what each feature needs and how far it has been test
 ## Install with the manager
 
 1. Unzip `DW6-Overhaul-<version>.zip` (from the GitHub Releases page) anywhere, for example next to the game, and double-click **`DW6 Overhaul Manager.cmd`**. The zip brings its own Python (in `python\`), so there is nothing else to install. From a checkout of this repository instead: `python tools\manager\dw6manager.py` (Python 3.12 with tkinter).
-2. Fill in your files. **Game folder** is required. Add the **PS2 disc**, **Xbox 360 disc** (each an image or an extracted folder), **Japanese PC release** and **Texture pack** if you have them. Each line shows straight away whether the file is usable, and why not.
+2. Fill in your files. **Game folder** is required. Add the **PS2 disc**, **Xbox 360 disc** (each an image or an extracted folder), **Japanese PC release**, **Japanese PS2 disc** and **Texture pack** if you have them. Each line shows straight away whether the file is usable, and why not.
 3. Tick the **components** you want. Each has a description.
    - Components whose files are missing are greyed out, with the reason. All the PS2 components stay locked until a valid PS2 disc is given.
    - Ticking a component also ticks what it needs; unticking one unticks what depends on it.
@@ -55,11 +58,23 @@ The full feature list, with what each feature needs and how far it has been test
 
 To change your mind later, tick other components and press **Install** again; only what changed is redone. **Uninstall ticked** removes single components, and **Uninstall all** removes everything the manager installed. Both restore the original files and settings. Your saves are never touched, but back up `save.dat` together with `save_ps2.dat` anyway (the PS2 roster lives in the second file).
 
+### Mods tab
+
+The **Mods** tab holds optional extras on top of the installed overhaul. They need the PS2 content and your Dynasty Warriors 6: Empires disc (PS3, BLES-00540).
+
+1. Install the overhaul with the PS2 content first (Installer tab).
+2. On the **Mods** tab, choose the Empires disc image or folder.
+3. Tick **Empires effects**, **Meng Huo** or both. Under Meng Huo, **Options** holds "Start at level 50" and "Unlock him in battle".
+4. Press **Apply mods**. The first time takes a few minutes at most; after that, ticking and unticking takes a second and needs no disc.
+
+Unticked mods are switched off and the clean files come back. Meng Huo's progress is kept in `save_guests.dat`, next to `save.dat`, also while he is off: back it up together with the other two save files. His settings are also in the in-game menu (Gameplay > Meng Huo).
+
 The same works without a window, from a command prompt in the unzipped folder (`dw6manager.cmd` runs the bundled Python; in a checkout, use `python tools\manager\dw6manager.py` instead):
 
 ```
 dw6manager check     --game "C:\Games\DW6" --ps2-iso "D:\DW6 PS2.iso"
 dw6manager install   --game "C:\Games\DW6" --ps2-iso "D:\DW6 PS2.iso" --x360-iso "D:\DW6 360.iso"
+dw6manager mods      --game "C:\Games\DW6" --empires-iso "D:\DW6 Empires.iso" --mods six_effects,menghuo --mod-options menghuo_level50
 dw6manager uninstall --game "C:\Games\DW6" [--components movies_x360] [--keep-work]
 ```
 
@@ -75,7 +90,7 @@ dw6manager uninstall --game "C:\Games\DW6" [--components movies_x360] [--keep-wo
 | PS2 content | Characters, movesets, Musou modes, maps, battles, Free Mode. One block: the parts depend on each other. The six PS2 characters are unlocked from the start only with this component. | PS2 disc |
 | PS2 voices | The 924 PS2 voice clips. | PS2 disc |
 | PS2 battle music | The PS2 themes of Tong Gate, Ru Xu Kou and Jie Ting. | PS2 disc |
-| Japanese voices | Japanese battle dialogue; switch it in Audio > Voices. With the PS2 voices, the PS2-only lines are added in English; installing the PS2 voices later rebuilds the Japanese bank with them. | Japanese PC release |
+| Japanese voices | Japanese battle dialogue, shouts and grunts; switch it in Audio > Voices. With the PS2 voices, the PS2-only lines are added too: in Japanese with the Japanese PS2 disc, else in English. Installing the PS2 voices later rebuilds the Japanese bank with them. | Japanese PC release or Japanese PS2 disc (the PC release sounds clearer; with both, each is used where it is best) |
 | HD movies (Xbox 360) | The 192 cutscenes at 720p with 5.1 sound. | Xbox 360 disc |
 | PS2 movies | The 60 Musou-mode movies of the six PS2 characters and the Tong Gate movies. | PS2 disc (a full dual-layer .iso, or a folder with `LINKMOV0.BIN` and `LINKMOV1.BIN`) |
 | Hi-res textures (pack) | AI-upscaled textures from the download. The pack also holds the files made from PS2 data (PS2 textures, the hi-res PS2 art, one PS2 movie). Those are locked: they install only with a valid PS2 disc and the PS2 content. | The texture pack |
@@ -125,7 +140,12 @@ Files in `<game>\mods\` replace the matching files inside `LINKDATA_UK.BIN`; not
 2. Copy a file you want to change to the same relative path under `<game>\mods\` and edit the copy.
 3. Start the game. `dw6overhaul.log` lists every override it applied, and every file it ignored.
 
-Loose files are plain, uncompressed data, which is what the extractor writes. A file may be larger than the original; the total growth across all files is limited to about 400 MB. The movie player is still the game's DirectShow one, so movies in `mods\movie\` must be WMV.
+Loose files are plain, uncompressed data, which is what the extractor writes. A file may be larger than the original; the total growth across all files is limited to about 400 MB.
+
+Movies are the exception to the archive layout: `mods\movie\movieNNN.mp4` or `movieNNN.wmv` replaces `movie\movieNNN.wmv`. If both are there, the MP4 is played.
+
+- **MP4:** H.264 video with AAC sound, 16:9, up to 4K, not HDR. HEVC works too if Windows has Microsoft's HEVC extension. If an MP4 cannot be played, the game shows the WMV instead and `dw6overhaul.log` says why. 4K needs the Large Address Aware option.
+- **WMV:** played by the game's own player.
 
 ## Using other mods
 
@@ -163,6 +183,7 @@ The first run of `build_hdr_addon.ps1` fetches RenoDX's submodules and installs 
 |---|---|
 | `src/core` | DLL entry, settings (`dw6overhaul.ini`), the public C API (`include/dw6ov_api.h`), hooks, log |
 | `src/game` | Patches to `DW6_WIN.exe`: resolution, aspect ratio, PS2 content, maps, movies, voices |
+| `src/video` | The MP4 movie player (Media Foundation) |
 | `src/gfx` | D3D9 hooks (presentation, AF, AA, shadows, limiter, texture replacement) and the in-game menu |
 | `src/input` | DirectInput proxy, SDL3 gamepads and the virtual Xbox 360 pad |
 | `src/hdr` | RenoDX add-on: replacement shaders and the swap-chain encode |
@@ -176,9 +197,8 @@ The first run of `build_hdr_addon.ps1` fetches RenoDX's submodules and installs 
 ## Roadmap
 
 1. **Keyboard and mouse:** mouse-look and sensible default binds.
-2. **Modern movie player:** Media Foundation playback, so H.264/HEVC/AV1 movies can go in `mods\movie`.
-3. **Better anti-aliasing:** TAA / DLAA.
-4. More costumes, horses and characters.
+2. **Better anti-aliasing:** TAA / DLAA.
+3. More costumes, horses and characters.
 
 ## Credits
 

@@ -991,11 +991,12 @@ def cmd_kits(root=KITS):
         if b in EXE_BULLETS:
             fail('BulletData row %d is hard-coded in the exe' % b)
         ps = p_bd[src * 96:src * 96 + 96]
-        same = n[:0x51] == ps[:0x51] and n[0x52:] == ps[0x52:]
+        same = n[:0x51] == ps[:0x51] and n[0x53:] == ps[0x53:] and (
+            n[0x52] == ps[0x52] or n[0x51:0x53] == st_bd[8 * 96 + 0x51:8 * 96 + 0x53])       # her bolts: effect and size of stock row 8
         e = n[0x51]
         vis = 'none (0xFF)' if e == 0xFF else ('PC effect %d, instance count %d' % (0x7C + e, fx_count[0x7C + e])
                                                if e < 0xA7 else 'INVALID byte %#x' % e)
-        print('  BulletData row %3d <- PS2 %3d (PS2 effect %d): PS2 row except effect %s; effect %s' % (
+        print('  BulletData row %3d <- PS2 %3d (PS2 effect %d): PS2 row except the effect %s; effect %s' % (
             b, src, 0x7C + ps[0x51] if ps[0x51] != 0xFF else -1, same, vis))
         if not same:
             fail('BulletData row %d is not the PS2 row %d' % (b, src))

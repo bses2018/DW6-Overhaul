@@ -527,8 +527,8 @@ def cmd_inventory(args):
             'fits (%.1f GB)' % (tot / 1024 / MB) if tot < 1.4 * 1024 * MB else 'no (%.1f GB)' % (tot / 1024 / MB)))
     lines.append('| (a) replacement hook (D3DPOOL_DEFAULT; stock textures stay as today) | any | ~0 [assumed] | 2 x largest DDS (<= 64 MB) | fits | fits |')
     lines.append('| (a) if DEFAULT-pool textures do cost VA (driver-dependent, to measure) | rec. mix | as (b) without the loader buffer | <= 64 MB | fits | use the no-LAA mix |')
-    lines += ['', '(b) is in any case capped by the loose-file window: ~125 MB left below 0x7FFFF800 (map_extension.md '
-              '5.1), less than one 4x stage bank. Fit thresholds used: 3.0 GB of 4 GB, 1.4 GB of 2 GB (fragmentation, '
+    lines += ['', '(b) is in any case capped by the loose-file window: ~2 GB left below 0xFFFFF800 (map_extension.md '
+              '5.1). Fit thresholds used: 3.0 GB of 4 GB, 1.4 GB of 2 GB (fragmentation, '
               'driver and runtime reserve).', '']
     lines.append('VRAM at the recommended mix: %s MB for the worst battle (stock %s MB).' % (fmt_mb(trec + t1), fmt_mb(t1)))
     open(os.path.join(OUT, 'budget.md'), 'w', newline='\n').write('\n'.join(lines) + '\n')

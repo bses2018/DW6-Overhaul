@@ -70,6 +70,24 @@ add_executable(texture_replace_test tests/texture_replace_test.cpp)
 target_include_directories(texture_replace_test PRIVATE ${CMAKE_SOURCE_DIR}/src)
 target_compile_options(texture_replace_test PRIVATE /W4 /permissive- /utf-8)
 target_compile_definitions(texture_replace_test PRIVATE _CRT_SECURE_NO_WARNINGS)
+# Needs a Direct3D 9 graphics card. Built after the DLL, which compiles the shader headers.
+add_executable(scene_msaa_test tests/scene_msaa_test.cpp)
+add_dependencies(scene_msaa_test dw6overhaul)
+target_include_directories(scene_msaa_test PRIVATE ${CMAKE_SOURCE_DIR}/src ${CMAKE_BINARY_DIR}/src/shaders)
+target_compile_options(scene_msaa_test PRIVATE /W4 /permissive- /utf-8)
+target_compile_definitions(scene_msaa_test PRIVATE _CRT_SECURE_NO_WARNINGS NOMINMAX)
+target_link_libraries(scene_msaa_test PRIVATE d3d9 dxgi user32)
+target_link_options(scene_msaa_test PRIVATE /LARGEADDRESSAWARE)
+
+# MP4 movie player test: decodes, times and draws a clip outside the game (tests/movie_player_test.cpp).
+add_executable(movie_player_test tests/movie_player_test.cpp
+  src/video/movie_player.cpp src/video/movie_surface.cpp src/video/movie_shell.cpp)
+add_dependencies(movie_player_test dw6overhaul)  # its build makes the shader headers
+target_include_directories(movie_player_test PRIVATE ${CMAKE_SOURCE_DIR}/src ${CMAKE_BINARY_DIR}/src/shaders)
+target_compile_definitions(movie_player_test PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS)
+target_compile_options(movie_player_test PRIVATE /W4 /permissive- /utf-8)
+target_link_libraries(movie_player_test PRIVATE d3d9 ole32 mfuuid strmiids user32)
+target_link_options(movie_player_test PRIVATE /LARGEADDRESSAWARE)
 
 # Texture-upscale pipeline tool (tools/upscale): DXT codec, PNG via WIC, resampling. Host tool, not
 # part of the DLL. Large address aware: an x4 upscaler output of a 2048 texture is 8192^2 RGBA.

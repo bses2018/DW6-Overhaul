@@ -1,6 +1,6 @@
 // Live FMV upscaling (movie_filter, movie_sharpness). See docs/re/movies.md.
 //
-// The movie player decodes each frame into an engine texture through its own
+// The game's movie player decodes each frame into an engine texture through its own
 // DirectShow renderer filter (the DirectX SDK "Texture3D9" design). It then
 // draws the texture as one fixed-function sprite quad, stretched bilinearly to
 // the screen: FUN_006230e0 calls the sprite batcher's quad routine
@@ -12,6 +12,10 @@
 // render target. The pending batch is flushed first, so draw order is
 // unchanged, and the device state is restored afterwards. Any failure, and any
 // quad no larger than the video, falls back to the stock draw.
+//
+// An MP4 movie (video/movie_shell.cpp) shows itself to the game with the same objects:
+// its current frame is put into the movie texture here, just before the draw, and both
+// paths then work as for a WMV.
 #include "gfx/movie_filter.h"
 
 #include <windows.h>
@@ -28,6 +32,7 @@
 #include "movie_easu_ps.h"
 #include "movie_fsr_vs.h"
 #include "movie_rcas_ps.h"
+#include "video/movie_shell.h"
 
 namespace dw6::gfx::movie_filter {
 namespace {
@@ -323,6 +328,7 @@ const int* FitMovieRect(const uint8_t* sprites, const int* rect, int out[4]) {
 }
 
 void __fastcall Hook_Quad(void* sprites, void* edx, const int* rect, const float* uv, uint32_t color, float z) {
+  if (video::PrepareQuad(Read<IDirect3DDevice9*>(sprites, kSpritesDevice)) == video::QuadState::kNothing) return;
   int fitted[4];
   rect = FitMovieRect(static_cast<const uint8_t*>(sprites), rect, fitted);
   // The movie quad is always opaque white (FUN_006230e0); anything else goes the stock way.
@@ -354,6 +360,7 @@ void OnBeforeReset() {
   if (g_target) g_target->Release(), g_target = nullptr;
   if (g_state) g_state->Release(), g_state = nullptr;
   g_target_w = g_target_h = 0;
+  video::OnBeforeReset();  // an MP4 movie's textures
 }
 
 }  // namespace dw6::gfx::movie_filter

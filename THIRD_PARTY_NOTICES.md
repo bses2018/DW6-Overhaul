@@ -57,11 +57,18 @@ SOFTWARE.
 
 ## SM5MOD (wxhwz)
 
+`tools/ps3/g1m_ps3.py`, `moveset_ps3.py` and `g1fx_ps3.py` hold SM5MOD's PS3 model, texture, moveset and effect
+conversion functions; the bullet row layout in `tools/ps3/menghuo_kit.py`, the effect slots in `effects_ps3.py` and the choice of spoken lines in
+`menghuo_voice.py` are theirs too
+(`tools/port_assets/common_readers.py`), slightly changed, under the licence below.
+
 - Source: <https://github.com/wxhwz/sm5mod> (`src/fixes/fix_engine.c`, `src/addr/profiles/profile_en.c`).
-- Used in: `src/game/engine_fixes.cpp`, `src/game/loading.cpp` (the loader pause, their F3) and the X-STAGEBYTE rule in `src/game/ps2maps.cpp` (docs/re/sm5mod_review.md).
+- Used in: `src/game/engine_fixes.cpp`, `src/game/loading.cpp` (the loader pause, their F3), `src/game/slot42.cpp` / `slot42_sites.inc` (the 42nd officer slot: approach and site addresses), `src/game/slot42_voice.cpp` (his voice: which parts of the sound code matter), the X-STAGEBYTE rule in `src/game/ps2maps.cpp` (docs/re/sm5mod_review.md) and the
+  design of `src/gfx/scene_msaa.cpp` / `scene_msaa_core.h` (docs/re/antialiasing.md section 7).
 - What was taken: the engine defects, their addresses and byte signatures, and the clamp logic of the
   world-to-grid converters. Each site was re-checked on our exe; the code was rewritten for this DLL (MSVC
-  inline assembly); their DLL is not shipped or loaded.
+  inline assembly); their DLL is not shipped or loaded. For MSAA: the idea of wrapping the engine's one scene
+  draw call, and of unbinding the depth surface before the sample count changes; no code was copied.
 
 The licence file of that repository, verbatim:
 

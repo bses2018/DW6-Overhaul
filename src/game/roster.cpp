@@ -34,6 +34,7 @@
 #include "core/log.h"
 #include "game/game.h"
 #include "game/ps2content.h"
+#include "game/slot42.h"
 
 namespace dw6::game {
 namespace {
@@ -50,6 +51,7 @@ constexpr uintptr_t kLoadCalls[] = {0x005BE8FB, 0x005D0FB8};
 
 void* g_orig_newsave = nullptr;
 bool g_roster = false;
+bool g_hooks = false;
 
 void Unlock(uint8_t* save, const char* why) {
   if (!g_roster) return;
@@ -67,6 +69,7 @@ void Unlock(uint8_t* save, const char* why) {
 void __cdecl OnNewSave(uint8_t* save) {
   Unlock(save, "new save");
   Ps2OnNewSave(save);
+  Slot42OnNewSave(save);
 }
 
 // FUN_0060e5d0 reads the save object from ESI and takes no stack arguments.
@@ -91,6 +94,7 @@ void* __cdecl LoadCopy(void* dst, const void* src, size_t n) {
   if (reinterpret_cast<uintptr_t>(dst) == kLiveSave) {
     Unlock(static_cast<uint8_t*>(dst), "save loaded");
     Ps2OnSaveLoaded(static_cast<uint8_t*>(dst));
+    Slot42OnSaveLoaded(static_cast<uint8_t*>(dst));
   }
   return r;
 }
@@ -104,6 +108,8 @@ bool CallTargets(uintptr_t site, uintptr_t target) {
 }
 
 }  // namespace
+
+bool SaveHooksInstalled() { return g_hooks; }
 
 void InstallPs2Roster() {
   // The PS2 starting roster is part of the PS2 content: without it (ps2_content below 3, e.g. no PS2 disc)
@@ -128,6 +134,7 @@ void InstallPs2Roster() {
     const int32_t rel = static_cast<int32_t>(reinterpret_cast<uintptr_t>(&LoadCopy) - (site + 5));
     hooks::WriteValue(site + 1, rel);
   }
+  g_hooks = true;
   LOG("roster: save hooks installed; PS2 starting roster %s", g_roster ? "on" : "off (ps2_roster=0 or no PS2 content)");
 }
 

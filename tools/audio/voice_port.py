@@ -26,12 +26,20 @@ usage (python -I tools/audio/voice_port.py CMD ...):
   narration [--out DIR]           DIR/narration_voice_map.tsv: Musou narration pages of the PS2 rows
                                   -> PC voice ids (LNKV 4325 + PS2 page; already in the built bank)
   jpbank [--jp DIR] [--en DIR] [--out DIR] [--tail used|all] [--extracted DIR] [--pc-only]
+         [--jp-ps2 DIR --ffmpeg EXE [--jobs N] [--jp-ps2-only]] [--listen ID...]
                                   Japanese bank: JP PC clips for ids 0..4015 + the built English bank's
                                   clips 4016+ -> DIR/mods/sound/voice_jp/{voice.bin,voiceidx.bin}.
                                   --tail used (default) keeps only the tail ids the PS2 scenarios tag,
                                   plus the narration 4869..4940; the rest point at the silent clip 4016.
                                   --pc-only: no PS2 disc. --en is the stock PC bank (4016 clips, default
-                                  extracted/pc/sound/voice), and the bank has the 4016 PC ids only
+                                  extracted/pc/sound/voice), and the bank has the 4016 PC ids only.
+                                  --jp-ps2: a folder with LINKVOI.IDX/.BIN of the Japanese PS2 disc
+                                  (Shin Sangoku Musou 5 Special; jp_extract.py ps2extract): the kept PS2-only
+                                  ids get its Japanese clips (same LNKV id, converted as in build), English
+                                  per clip where one is unusable. --listen writes DIR/jp_listen/ID_{jp,en}.ogg
+                                  --jp-ps2-only: no JP PC release (--jp is not read). Ids 0..4015 are converted
+                                  from the Japanese PS2 disc too (jp_ps2_lnkv), English for JP_PS2_OTHER_TAKE;
+                                  with --pc-only on the stock bank (4016 ids), else the default bank's layout
 Writes only under extracted/port/audio unless --out is given.
 """
 import argparse
@@ -143,9 +151,9 @@ def read_ps2_index(path=PS2_IDX):
 
 
 class PS2Bank:
-    def __init__(self):
-        self.entries = read_ps2_index()
-        self.f = open(PS2_BIN, 'rb')
+    def __init__(self, idx=PS2_IDX, binp=PS2_BIN):
+        self.entries = read_ps2_index(idx)
+        self.f = open(binp, 'rb')
         # build's job() reads clips from --jobs threads through this one file object. Without the lock a seek and
         # read could interleave with another thread's, and a clip got another clip's bytes (until 2026-12-22 the
         # PS2 tail of voice.bin differed from run to run).
@@ -518,6 +526,9 @@ PC_NARR_BASE = 3812      # exe 0x5AE859 lea ebx,[esi+0xEE4]
 NARR_STOCK = 17 * 12     # PC/PS2 narration pages 0..203 are the same pages
 NARR_NEW_PC = 18 * 12    # first PC narration index of the PS2 rows (PC row 18 = PS2 row 17)
 NARR_NEW = 6 * 12
+PS2_COUNT = 4600 + 1     # LNKV entries on the US and the Japanese disc (the tail ends with the narration, 4529..4600)
+PS2_OFFICER_BASE = 4190  # OVL_00 voice-group base table entry 5: LNKV 4190+i = PC per-officer line 3677+i
+OFFICER_COUNT = 135      # PC 3677..3811
 
 
 def cmd_narration(a):
@@ -581,6 +592,150 @@ def _jp_tail(a, en_e):
     return keep
 
 
+def _clip_check(clip):
+    """(seconds, format key) of a clip the game can play from the bank, or raise ValueError."""
+    if not clip:
+        raise ValueError('empty')
+    if len(clip) > CLIP_MAX:
+        raise ValueError('%d bytes > read buffer' % len(clip))
+    ogg = kovs_unwrap(clip)
+    r, c, b, g = ogg_info(ogg)
+    if r != 48000 or c != 1 or g <= 0:
+        raise ValueError('%d Hz, %d ch, granule %d' % (r, c, g))
+    p = ogg.find(b'\x03vorbis')
+    n = struct.unpack_from('<I', ogg, p + 7)[0]
+    return g / r, (r, c, b, ogg[p + 11:p + 11 + n].decode('latin-1'))
+
+
+JP_PS2_IDX_SHA256 = 'f0301cd92b7335b1aef03fdded6f602f4fca62ce6c0760d9d1ef9ba25107f263'   # LINKVOI.IDX, both discs
+# PC ids 0..4015 whose Japanese PS2 clip is another take with no audio in common with the Japanese PC clip, while
+# the US disc re-recorded the same ids in English too (voices.md, "Japanese voices from the PS2 disc alone"). The
+# slot is the same but the words are not proven, so a bank built from the PS2 disc alone keeps the English clip.
+# Every other PC id has its Japanese PC recording on the disc (4,000 identical, 8 the same recording edited),
+# proven clip by clip against the Japanese PC bank.
+JP_PS2_OTHER_TAKE = (903, 905, 927, 2201, 2215, 2219, 2873, 2876)
+
+
+def jp_ps2_lnkv(i):
+    """LNKV entry of the Japanese (or US) PS2 voice archive that holds PC voice id i, None for the silent clip.
+    LNKV n = PC n below 3677 (battle lines); LNKV 4190+k = PC 3677+k (per-officer lines, group 5 of the PS2
+    voice-group base table); LNKV 4325+k = PC 3812+k (Musou narration); PC 4017.. = LNKV 3677.. (+340)."""
+    if i < PS2_TAIL:
+        return i
+    if i < PC_NARR_BASE:
+        return PS2_OFFICER_BASE + i - PS2_TAIL
+    if i < PC_COUNT:
+        return PS2_NARR_BASE + i - PC_NARR_BASE
+    if i == PC_SILENT:
+        return None
+    return i - ID_SHIFT
+
+
+def _jp_ps2_bank(a):
+    if not a.ffmpeg:
+        raise SystemExit('--jp-ps2 needs --ffmpeg (the clips are converted from PS-ADPCM)')
+    bank = PS2Bank(os.path.join(a.jp_ps2, 'LINKVOI.IDX'), os.path.join(a.jp_ps2, 'LINKVOI.BIN'))
+    if len(bank.entries) != PS2_COUNT:
+        raise SystemExit('%s: LINKVOI.IDX has %d entries, the PS2 voice archive has %d' % (a.jp_ps2, len(bank.entries), PS2_COUNT))
+    return bank
+
+
+def _jp_ps2_blocks():
+    return ((0, 0, PS2_TAIL, 'battle lines, LNKV n = PC n'),
+            (PS2_OFFICER_BASE, PS2_TAIL, OFFICER_COUNT, 'per-officer lines, LNKV %d+i = PC %d+i' % (PS2_OFFICER_BASE, PS2_TAIL)),
+            (PS2_NARR_BASE, PC_NARR_BASE, NARR_STOCK, 'Musou narration, LNKV %d+i = PC %d+i' % (PS2_NARR_BASE, PC_NARR_BASE)))
+
+
+def _jp_ps2_check_pc(a, bank, dj):
+    """The disc's layout against the Japanese PC clips (the same takes): LNKV n = PC n (n < 3677), LNKV 4190+i =
+    PC 3677+i and LNKV 4325+i = PC 3812+i must agree in duration within 0.15 s for 90% of each block, and at least
+    three times as often as with the PC id shifted by one."""
+    print('Japanese PS2 voices: %s (%d clips); layout against the JP PC bank (durations within 0.15 s):'
+          % (a.jp_ps2, len(bank.entries)))
+    for lo_ps2, lo_pc, cnt, what in _jp_ps2_blocks():
+        def hits(lag):
+            ks = [k for k in range(cnt) if 0 <= k + lag < cnt and lo_pc + k + lag in dj]
+            return sum(abs(bank.duration(lo_ps2 + k) - dj[lo_pc + k + lag]) <= 0.15 for k in ks), len(ks)
+        h0, n0 = hits(0)
+        h1 = max(hits(-1)[0], hits(1)[0])
+        print('  %-48s %4d/%d at the same id, %d with the id shifted by one' % (what, h0, n0, h1))
+        if not n0 or h0 < 0.9 * n0 or h0 < 3 * h1:
+            raise SystemExit('the voice archive in %s does not line up with the Japanese PC bank (%s): not the '
+                             'Shin Sangoku Musou 5 Special disc this was checked with' % (a.jp_ps2, what))
+
+
+def _jp_ps2_check_en(a, bank, de):
+    """--jp-ps2-only: there is no Japanese PC bank to check against. The mapping (jp_ps2_lnkv, JP_PS2_OTHER_TAKE)
+    was proven for the index with sha256 JP_PS2_IDX_SHA256. Every disc is also checked against the English bank:
+    per block, the Japanese/English log-duration correlation at the same id must be above 0.2 and twice the
+    correlation with the id shifted by one (on the checked disc: 0.72/0.32, 0.31/0.06, 0.46/0.06). Another index
+    passes with a warning (the per-id table was not proven for it); one that fails stops the build."""
+    with open(os.path.join(a.jp_ps2, 'LINKVOI.IDX'), 'rb') as f:
+        digest = hashlib.sha256(f.read()).hexdigest()
+    known = digest == JP_PS2_IDX_SHA256
+    print('Japanese PS2 voices: %s (%d clips), LINKVOI.IDX sha256 %s... (%s); layout against the English bank '
+          '(JP/EN log-duration r):' % (a.jp_ps2, len(bank.entries), digest[:8],
+                                      'the checked disc' if known else 'NOT the checked disc'))
+    for lo_ps2, lo_pc, cnt, what in _jp_ps2_blocks():
+        ks = [k for k in range(cnt) if lo_pc + k in de]
+
+        def r(lag):
+            kk = [k for k in ks if 0 <= k + lag < cnt and lo_pc + k + lag in de]
+            return _log_corr([bank.duration(lo_ps2 + k) for k in kk], [de[lo_pc + k + lag] for k in kk])
+        r0, r1 = r(0), max(r(-1), r(1))
+        print('  %-48s r %.2f at the same id, %.2f with the id shifted by one' % (what, r0, r1))
+        if r0 < 0.2 or r0 < 2 * r1:
+            raise SystemExit('the voice archive in %s does not line up with the PC voice ids (%s): not the Shin '
+                             'Sangoku Musou 5 Special disc this was checked with' % (a.jp_ps2, what))
+    if not known:
+        print('WARNING: this LINKVOI.IDX is not the one the per-id mapping was proven on (sha256 %s...): the layout '
+              'check passed, but a clip could be another take or another line' % JP_PS2_IDX_SHA256[:8])
+
+
+def _jp_ps2_convert(a, bank, ids):
+    """Converts the Japanese PS2 clip of each PC id in ids as build does (PS-ADPCM 22.05 kHz -> soxr 48 kHz ->
+    libvorbis 70k mono -> KOVS, gain 1.0: the JP PC/JP PS2 RMS ratio is 0.98-0.99 in every block). A clip that is
+    empty, fails to encode, does not check (_clip_check) or comes out more than 0.05 s off the PS2 length stays
+    English. Returns ({pc id: KOVS bytes}, [(pc id, why)] that stay English)."""
+    def job(i):
+        lnkv = jp_ps2_lnkv(i)
+        try:
+            pcm, rate = bank.pcm(lnkv)
+            if not pcm:
+                raise ValueError('empty LNKV %d' % lnkv)
+            k = kovs_wrap(ff_encode(a.ffmpeg, pcm, rate))
+            sec, _ = _clip_check(k)
+            if abs(sec - len(pcm) / rate) > 0.05:
+                raise ValueError('encoded %.3f s, LNKV %d is %.3f s' % (sec, lnkv, len(pcm) / rate))
+            return i, k, None
+        except (ValueError, RuntimeError, struct.error) as ex:
+            return i, None, str(ex)
+    out, english = {}, []
+    with cf.ThreadPoolExecutor(a.jobs) as ex:
+        for n, (i, k, why) in enumerate(ex.map(job, ids), 1):
+            if k is None:
+                english.append((i, why))
+            else:
+                out[i] = k
+            if n % (500 if len(ids) > 1000 else 100) == 0:
+                print('  %d/%d' % (n, len(ids)))
+    return out, english
+
+
+def _jp_ps2_tail(a, keep, dj):
+    """jpbank --jp-ps2 (with the JP PC release): Japanese clips for the kept PS2-only ids from the Japanese PS2
+    disc's LINKVOI. The Japanese disc has the US disc's LNKV layout id for id (voices.md, "Japanese PS2 voices"),
+    so PC id i (4017..4940) is LNKV i - 340 there too. The layout is checked against the Japanese PC clips first
+    (_jp_ps2_check_pc). Returns ({pc id: KOVS bytes}, [(pc id, why)] that stay English)."""
+    bank = _jp_ps2_bank(a)
+    _jp_ps2_check_pc(a, bank, dj)
+    ids = sorted(i for i in keep if i > PC_SILENT)
+    out, english = _jp_ps2_convert(a, bank, ids)
+    print('  PS2-only ids %d..%d: %d of %d in Japanese from the PS2 disc, %d stay English %s'
+          % (min(ids), max(ids), len(out), len(ids), len(english), english or ''))
+    return out, english
+
+
 def cmd_jpbank(a):
     """Japanese voice bank for [Audio] voice_language=1 (voices.md, "Japanese PC voices").
 
@@ -590,19 +745,32 @@ def cmd_jpbank(a):
     appended at 16-aligned offsets. A JP clip that is missing, empty, unparsable, not 48 kHz mono or larger
     than the read buffer is replaced by the English clip with the same id.
 
-    The JP bank is 41.5 MB larger than the English one, and the loose loader's address space below 2 GB
-    is shared with the PS2 stage files, so by default (--tail used) the English tail keeps only the clips
+    The JP bank is 41.5 MB larger than the English one, and the loose loader's address space (2 GB in all
+    until 2026-12-24, 4 GB since) is shared with the PS2 stage files, so by default (--tail used) the English tail keeps only the clips
     something can play: the PS2-only lines the PS2 scenarios tag, and the PS2 Musou narration 4869..4940
     (ps2content's narration cave; no scenario tags it). Every other tail id points at the silent clip 4016,
     so the count stays that of the English bank.
 
     --pc-only (no PS2 disc): --en is the stock PC bank (sound/voice, 4016 clips). The bank then holds ids
     0..4015 only: the JP clips, with the stock English clip where a JP clip is unusable. Nothing reads the
-    PS2 data, and the voice id bound stays at 4016 (voice_bank.cpp), as there are no PS2 lines to play."""
+    PS2 data, and the voice id bound stays at 4016 (voice_bank.cpp), as there are no PS2 lines to play.
+
+    --jp-ps2 DIR (with --ffmpeg): the kept tail ids 4017+ take the Japanese PS2 disc's clips instead of the English
+    ones (_jp_ps2_tail); the silent clip, the count and the kept set are unchanged.
+
+    --jp-ps2-only (with --jp-ps2 and --ffmpeg): no Japanese PC release. --jp is not read; every Japanese clip,
+    ids 0..4015 included, is converted from the Japanese PS2 disc (jp_ps2_lnkv), English per clip for the ids of
+    JP_PS2_OTHER_TAKE and for a clip that does not convert. With --pc-only the bank has ids 0..4015 on the stock
+    English bank (the count of the --pc-only bank); without it, the ids, count and kept tail of the default bank.
+    The clips are written in id order at 16-aligned offsets."""
+    ps2_only = a.jp_ps2_only
+    if ps2_only and not a.jp_ps2:
+        raise SystemExit('--jp-ps2-only needs --jp-ps2: the Japanese PS2 disc is then the only Japanese source')
+    if a.jp_ps2 and a.pc_only and not ps2_only:
+        raise SystemExit('--jp-ps2 is for the bank with the PS2 lines; --pc-only has none (or give --jp-ps2-only: '
+                         'every Japanese clip from the PS2 disc)')
     if a.en is None:
         a.en = os.path.dirname(PC_IDX) if a.pc_only else os.path.join(OUT_DIR, 'mods', 'sound', 'voice')
-    jp_e, _ = read_pc_index(os.path.join(a.jp, 'voiceidx_jp.bin'))
-    jp_bin = os.path.join(a.jp, 'voice_jp.bin')
     en_e, _ = read_pc_index(os.path.join(a.en, 'voiceidx.bin'))
     en_bin = os.path.join(a.en, 'voice.bin')
     if a.pc_only:
@@ -610,32 +778,30 @@ def cmd_jpbank(a):
             raise SystemExit('--pc-only: English bank %s has %d clips, the stock PC bank has %d' % (a.en, len(en_e), PC_COUNT))
     elif len(en_e) <= PC_COUNT:
         raise SystemExit('English bank %s has %d clips: run build first (or --pc-only for the stock bank)' % (a.en, len(en_e)))
-    jp_size = os.path.getsize(jp_bin)
-    fj, fe = open(jp_bin, 'rb'), open(en_bin, 'rb')
+    if ps2_only:
+        jp_e = fj = None           # the Japanese PC release is not read
+    else:
+        jp_e, _ = read_pc_index(os.path.join(a.jp, 'voiceidx_jp.bin'))
+        jp_bin = os.path.join(a.jp, 'voice_jp.bin')
+        jp_size = os.path.getsize(jp_bin)
+        fj = open(jp_bin, 'rb')
+    fe = open(en_bin, 'rb')
 
     def read(f, e, i):
         f.seek(e[i][0])
         return f.read(e[i][1])
 
-    def check(clip):
-        """(seconds, format key) of a usable clip, or raise."""
-        if not clip:
-            raise ValueError('empty')
-        if len(clip) > CLIP_MAX:
-            raise ValueError('%d bytes > read buffer' % len(clip))
-        ogg = kovs_unwrap(clip)
-        r, c, b, g = ogg_info(ogg)
-        if r != 48000 or c != 1 or g <= 0:
-            raise ValueError('%d Hz, %d ch, granule %d' % (r, c, g))
-        p = ogg.find(b'\x03vorbis')
-        n = struct.unpack_from('<I', ogg, p + 7)[0]
-        return g / r, (r, c, b, ogg[p + 11:p + 11 + n].decode('latin-1'))
+    check = _clip_check
 
     fmt_jp, fmt_en = {}, {}
     jd, ed, fallback, biggest = [], [], [], (0, 0)
+    de_all = {}
     for i in range(PC_COUNT):
         e_dur, k = check(read(fe, en_e, i))
         fmt_en[k] = fmt_en.get(k, 0) + 1
+        de_all[i] = e_dur
+        if ps2_only:
+            continue
         why = None
         if i >= len(jp_e):
             why = 'missing from the JP index'
@@ -653,25 +819,31 @@ def cmd_jpbank(a):
             continue
         jd.append(j_dur)
         ed.append(e_dur)
-    print('JP index: %d clips (%s), EN bank: %d clips (%s)' % (len(jp_e), a.jp, len(en_e), a.en))
-    print('format JP ids 0..%d: %s' % (PC_COUNT - 1, fmt_jp))
-    print('format EN ids 0..%d: %s' % (PC_COUNT - 1, fmt_en))
-    print('largest JP clip: %d bytes (id %d), read buffer %d' % (biggest[0], biggest[1], CLIP_MAX))
-    print('JP clips missing/unusable -> English fallback: %d %s' % (len(fallback), fallback or ''))
-    # Same line per id: log-duration correlation per block, against the same block shifted by one id.
-    bad_ids = set(i for i, _ in fallback)
-    ok_ids = [i for i in range(PC_COUNT) if i not in bad_ids]
-    dj, de = dict(zip(ok_ids, jd)), dict(zip(ok_ids, ed))
-    for lo, hi, what in ((0, 3677, 'battle lines'), (3677, 3812, 'per-officer lines'), (3812, PC_COUNT, 'Musou narration')):
-        ids = [i for i in range(lo, hi) if i in dj and i + 1 in de]
-        same = _log_corr([dj[i] for i in ids], [de[i] for i in ids])
-        shift = _log_corr([dj[i] for i in ids], [de[i + 1] for i in ids])
-        print('  ids %d..%d (%s): JP/EN log-duration r = %.2f, shifted by one id %.2f' % (lo, hi - 1, what, same, shift))
-    rat = sorted(x / y for x, y in zip(jd, ed) if y)
-    n = len(rat)
-    print('  JP/EN duration ratio: p10 %.2f, median %.2f, p90 %.2f' % (rat[n // 10], rat[n // 2], rat[9 * n // 10]))
-    for i in a.spot:
-        print('  spot id %5d: JP %.2f s, EN %.2f s' % (i, dj.get(i, 0), de.get(i, 0)))
+    if ps2_only:
+        print('EN bank: %d clips (%s); Japanese source: the Japanese PS2 disc only (%s), the JP PC release is not read'
+              % (len(en_e), a.en, a.jp_ps2))
+        print('format EN ids 0..%d: %s' % (PC_COUNT - 1, fmt_en))
+        dj = {}
+    else:
+        print('JP index: %d clips (%s), EN bank: %d clips (%s)' % (len(jp_e), a.jp, len(en_e), a.en))
+        print('format JP ids 0..%d: %s' % (PC_COUNT - 1, fmt_jp))
+        print('format EN ids 0..%d: %s' % (PC_COUNT - 1, fmt_en))
+        print('largest JP clip: %d bytes (id %d), read buffer %d' % (biggest[0], biggest[1], CLIP_MAX))
+        print('JP clips missing/unusable -> English fallback: %d %s' % (len(fallback), fallback or ''))
+        # Same line per id: log-duration correlation per block, against the same block shifted by one id.
+        bad_ids = set(i for i, _ in fallback)
+        ok_ids = [i for i in range(PC_COUNT) if i not in bad_ids]
+        dj, de = dict(zip(ok_ids, jd)), dict(zip(ok_ids, ed))
+        for lo, hi, what in ((0, 3677, 'battle lines'), (3677, 3812, 'per-officer lines'), (3812, PC_COUNT, 'Musou narration')):
+            ids = [i for i in range(lo, hi) if i in dj and i + 1 in de]
+            same = _log_corr([dj[i] for i in ids], [de[i] for i in ids])
+            shift = _log_corr([dj[i] for i in ids], [de[i + 1] for i in ids])
+            print('  ids %d..%d (%s): JP/EN log-duration r = %.2f, shifted by one id %.2f' % (lo, hi - 1, what, same, shift))
+        rat = sorted(x / y for x, y in zip(jd, ed) if y)
+        n = len(rat)
+        print('  JP/EN duration ratio: p10 %.2f, median %.2f, p90 %.2f' % (rat[n // 10], rat[n // 2], rat[9 * n // 10]))
+        for i in a.spot:
+            print('  spot id %5d: JP %.2f s, EN %.2f s' % (i, dj.get(i, 0), de.get(i, 0)))
 
     # English tail: every id, or only those something can play (the rest share the silent clip).
     if a.pc_only:
@@ -679,19 +851,51 @@ def cmd_jpbank(a):
         print('PC only: %d ids (no PS2 tail)' % PC_COUNT)
     else:
         keep = _jp_tail(a, en_e)
+    if ps2_only:
+        bank = _jp_ps2_bank(a)
+        _jp_ps2_check_en(a, bank, de_all)
+        pc_ids = [i for i in range(PC_COUNT) if i not in JP_PS2_OTHER_TAKE]
+        tail_ids = sorted(i for i in keep if i > PC_SILENT)
+        print('converting %d PC ids and %d PS2-only ids from the Japanese PS2 disc (%d PC ids stay English: another '
+              'take on the disc, JP_PS2_OTHER_TAKE %s)' % (len(pc_ids), len(tail_ids), len(JP_PS2_OTHER_TAKE),
+                                                          list(JP_PS2_OTHER_TAKE)))
+        jp_tail, failed = _jp_ps2_convert(a, bank, pc_ids + tail_ids)
+        fallback = [(i, 'another take on the PS2 disc') for i in JP_PS2_OTHER_TAKE] + [x for x in failed if x[0] < PC_COUNT]
+        tail_en = [x for x in failed if x[0] > PC_SILENT]
+        got = [i for i in range(PC_COUNT) if i in jp_tail]
+        rat = sorted(bank.duration(jp_ps2_lnkv(i)) / de_all[i] for i in got if de_all[i])
+        n = len(rat)
+        big = max((len(jp_tail[i]), i) for i in jp_tail)
+        print('  PC ids 0..%d: %d Japanese from the PS2 disc, %d English %s' % (PC_COUNT - 1, len(got), len(fallback), fallback))
+        print('  JP(PS2)/EN duration ratio: p10 %.2f, median %.2f, p90 %.2f; largest converted clip %d bytes (id %d), '
+              'read buffer %d' % (rat[n // 10], rat[n // 2], rat[9 * n // 10], big[0], big[1], CLIP_MAX))
+        if tail_ids:
+            print('  PS2-only ids %d..%d: %d of %d in Japanese from the PS2 disc, %d stay English %s'
+                  % (min(tail_ids), max(tail_ids), len(tail_ids) - len(tail_en), len(tail_ids), len(tail_en), tail_en or ''))
+        for i in a.spot:
+            if i < PC_COUNT:
+                print('  spot id %5d: JP (PS2 LNKV %d) %.2f s, EN %.2f s' % (i, jp_ps2_lnkv(i), bank.duration(jp_ps2_lnkv(i)),
+                                                                          de_all[i]))
+    else:
+        jp_tail, tail_en = _jp_ps2_tail(a, keep, dj) if a.jp_ps2 else ({}, [])
 
     out_dir = os.path.join(a.out, 'mods', 'sound', 'voice_jp')
     os.makedirs(out_dir, exist_ok=True)
     bin_path = os.path.join(out_dir, 'voice.bin')
-    entries = list(jp_e[:PC_COUNT]) + [None] * (len(en_e) - PC_COUNT)
+    if ps2_only:
+        entries = [None] * len(en_e)
+        order = list(range(PC_COUNT)) + sorted(keep)
+    else:
+        entries = list(jp_e[:PC_COUNT]) + [None] * (len(en_e) - PC_COUNT)
+        order = [i for i, _ in fallback] + sorted(keep)
     with open(bin_path, 'wb') as fo:
-        fj.seek(0)
-        for chunk in iter(lambda: fj.read(1 << 22), b''):
-            fo.write(chunk)
+        if not ps2_only:
+            fj.seek(0)
+            for chunk in iter(lambda: fj.read(1 << 22), b''):
+                fo.write(chunk)
         pos = fo.tell()
-        tail = [i for i, _ in fallback] + sorted(keep)
-        for i in tail:
-            clip = read(fe, en_e, i)
+        for i in order:
+            clip = jp_tail.get(i) or read(fe, en_e, i)
             if len(clip) > CLIP_MAX:
                 raise SystemExit('EN clip %d: %d bytes > read buffer' % (i, len(clip)))
             fo.write(b'\0' * (-pos % 16))
@@ -713,21 +917,44 @@ def cmd_jpbank(a):
     with open(bin_path, 'rb') as f:
         for i, (off, size) in enumerate(e2):
             src = i if (i < PC_COUNT or i in keep) else PC_SILENT
-            want = read(fe, en_e, src) if (src >= PC_COUNT or src in fb) else read(fj, jp_e, src)
+            if ps2_only:
+                want = jp_tail.get(src) or read(fe, en_e, src)
+            else:
+                want = jp_tail.get(src) or (read(fe, en_e, src) if (src >= PC_COUNT or src in fb) else read(fj, jp_e, src))
             f.seek(off)
             if off % 16 or size > CLIP_MAX or f.read(size) != want:
                 raise SystemExit('read-back mismatch at id %d' % i)
+    src_jp = 'Japanese PS2 disc' if ps2_only else 'JP'
     if a.pc_only:
-        print('wrote %s (%d bytes) and voiceidx.bin (%d bytes): %d ids = %d JP + %d EN fallback (stock bank, no PS2 '
+        print('wrote %s (%d bytes) and voiceidx.bin (%d bytes): %d ids = %d %s + %d EN fallback (stock bank, no PS2 '
               'tail); read-back identical' % (bin_path, os.path.getsize(bin_path),
                                               os.path.getsize(os.path.join(out_dir, 'voiceidx.bin')), len(e2),
-                                              PC_COUNT - len(fb), len(fb)))
+                                              PC_COUNT - len(fb), src_jp, len(fb)))
     else:
-        print('wrote %s (%d bytes) and voiceidx.bin (%d bytes): %d ids = %d JP + %d EN fallback + %d EN clips (ids %d..%d, '
-              '%d of them silent); read-back identical'
+        n_tail = len([i for i in jp_tail if i > PC_SILENT])
+        print('wrote %s (%d bytes) and voiceidx.bin (%d bytes): %d ids = %d %s + %d EN fallback + %d tail clips (ids %d..%d, '
+              '%d of them silent; the silent clip, %d Japanese PS2 lines from the PS2 disc, %d English); '
+              'read-back identical'
               % (bin_path, os.path.getsize(bin_path), os.path.getsize(os.path.join(out_dir, 'voiceidx.bin')),
-                 len(e2), PC_COUNT - len(fb), len(fb), len(keep), PC_COUNT, len(e2) - 1, len(e2) - PC_COUNT - len(keep)))
+                 len(e2), PC_COUNT - len(fb), src_jp, len(fb), len(keep), PC_COUNT, len(e2) - 1,
+                 len(e2) - PC_COUNT - len(keep), n_tail, len(keep - {PC_SILENT}) - n_tail))
+        if a.jp_ps2:
+            print('PS2-only ids that stay English: %d %s' % (len(tail_en), tail_en or ''))
+    if fb:
+        print('PC ids with the English clip: %d %s' % (len(fb), sorted(fb)))
     print('size vs the English bank: %+d bytes' % (os.path.getsize(bin_path) - os.path.getsize(en_bin)))
+    if a.listen:
+        ld = os.path.join(a.out, 'jp_listen')
+        os.makedirs(ld, exist_ok=True)
+        with open(bin_path, 'rb') as f:
+            for i in a.listen:
+                if not 0 <= i < len(e2):
+                    raise SystemExit('--listen %d: the bank has ids 0..%d' % (i, len(e2) - 1))
+                f.seek(e2[i][0])
+                pair = (('jp', f.read(e2[i][1])),) + ((('en', read(fe, en_e, i)),) if i < len(en_e) else ())
+                for tag, clip in pair:
+                    open(os.path.join(ld, '%05d_%s.ogg' % (i, tag)), 'wb').write(kovs_unwrap(clip))
+        print('listening pairs (the built bank\'s clip as _jp, the English bank\'s as _en): %s' % ld)
     print('install: copy %s\\* to <game>\\mods\\sound\\voice_jp\\ and set [Audio] voice_language=1' % out_dir)
 
 
@@ -752,6 +979,12 @@ def main():
     p.add_argument('--spot', type=int, nargs='*', default=[0, 1, 1000, 3000, 3681, 3700, 3702, 3812, 4015])
     p.add_argument('--tail', choices=('used', 'all'), default='used')
     p.add_argument('--extracted', default=os.path.join(ROOT, 'extracted'), help='folder with pc/scenario and ps2 (--tail used)')
+    p.add_argument('--jp-ps2', help='folder with LINKVOI.IDX/.BIN of the Japanese PS2 disc: the PS2-only lines in Japanese')
+    p.add_argument('--jp-ps2-only', action='store_true', help='no Japanese PC release (--jp is not read): every Japanese '
+                   'clip, ids 0..4015 too, from the --jp-ps2 disc; with --pc-only on the stock bank (ids 0..4015)')
+    p.add_argument('--ffmpeg', help='ffmpeg.exe (needed with --jp-ps2)')
+    p.add_argument('--jobs', type=int, default=8)
+    p.add_argument('--listen', type=int, nargs='*', default=[], help='write jp_listen/ID_{jp,en}.ogg for these ids')
     p.set_defaults(f=cmd_jpbank)
     a = ap.parse_args()
     r = a.f(a)

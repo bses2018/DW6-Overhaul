@@ -11,11 +11,18 @@
 // (voice_port.py jpbank: JP PC clips 0-4015 + the English tail), which
 // loose_files.cpp then serves for the same two entries. The bound follows the
 // index actually served.
+//
+// The same setting selects the Japanese battle shouts and grunts: the sound
+// effect bank in mods\sound\se_jp\ (tools/audio/se_port.py). It has the stock
+// bank's 134 rows and is no larger, so nothing in the exe changes: the game
+// reads each row by {offset, size} from the index (FUN_0059c7b0) into buffers of
+// that size.
 
 #include <windows.h>
 
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -67,6 +74,41 @@ bool ValidBank(const std::wstring& dir, uint32_t* count) {
   return true;
 }
 
+constexpr uint32_t kSeRows = 134;           // 67 pairs of _HBW header + _DBW data
+constexpr uint32_t kSeBankMax = 72286144;    // the stock se.bin: a larger file could only be served past the BIN end
+
+// A whole sound effect bank: 134 rows in file order, inside a se.bin no larger than the stock one, with the right magic
+// on every row and the row's own size in it.
+bool ValidSeBank(const std::wstring& dir, const char** why) {
+  uint32_t head[2] = {}, rows[2 * kSeRows] = {};
+  *why = "seidx.bin is missing";
+  FILE* f = _wfopen((dir + L"seidx.bin").c_str(), L"rb");
+  if (!f) return false;
+  const bool ok = fread(head, sizeof(uint32_t), 2, f) == 2 && head[0] == kSeRows && head[1] == 0 &&
+                  fread(rows, sizeof(uint32_t), 2 * kSeRows, f) == 2 * kSeRows;
+  fclose(f);
+  *why = "seidx.bin is not an index of 134 rows";
+  if (!ok) return false;
+  *why = "se.bin is missing";
+  f = _wfopen((dir + L"se.bin").c_str(), L"rb");
+  if (!f) return false;
+  _fseeki64(f, 0, SEEK_END);
+  const int64_t size = _ftelli64(f);
+  *why = size > kSeBankMax ? "se.bin is larger than the stock bank" : nullptr;
+  uint64_t end = 0;
+  for (uint32_t i = 0; i < kSeRows && !*why; ++i) {
+    const uint32_t off = rows[2 * i], len = rows[2 * i + 1];
+    uint32_t row[3] = {};  // "_HBW0000" / "_DBW0000", size
+    if (off < end || len < sizeof(row) || static_cast<uint64_t>(off) + len > static_cast<uint64_t>(size) ||
+        _fseeki64(f, off, SEEK_SET) != 0 || fread(row, 1, sizeof(row), f) != sizeof(row) ||
+        memcmp(row, i % 2 ? "_DBW0000" : "_HBW0000", 8) != 0 || row[2] != len)
+      *why = "seidx.bin and se.bin do not match";
+    end = static_cast<uint64_t>(off) + len;
+  }
+  fclose(f);
+  return !*why;
+}
+
 // First dword of the served loose voiceidx.bin, or 0 when absent or unreadable.
 uint32_t LooseVoiceCount() {
   const std::wstring path = config::GameDir() + LooseVoiceDir() + L"voiceidx.bin";
@@ -105,6 +147,21 @@ bool UseJapaneseVoices() {
     }
     jp = true;
     LOG("voices: voice_language=1 - Japanese bank mods\\sound\\voice_jp\\ (%u clips)", n);
+  });
+  return jp;
+}
+
+bool UseJapaneseSoundBank() {
+  static bool jp = false;
+  static std::once_flag once;
+  std::call_once(once, [] {
+    if (config::Get().voice_language != 1) return;
+    const char* why = nullptr;
+    jp = ValidSeBank(config::GameDir() + L"mods\\sound\\se_jp\\", &why);
+    if (jp)
+      LOG("voices: voice_language=1 - Japanese battle shouts from mods\\sound\\se_jp\\");
+    else
+      LOG("voices: voice_language=1 but mods\\sound\\se_jp\\: %s - English battle shouts", why);
   });
   return jp;
 }

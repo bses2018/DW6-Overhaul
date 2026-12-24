@@ -78,7 +78,7 @@ pre = before the chapter (C-MOVPRE), mid = after stage select (C-MOVMID), post =
 ffmpeg's demuxer does not expose this stream.
 
 [tools/ps2/convert_movies.sh](../../tools/ps2/convert_movies.sh) muxes that WAV with the MPEG-2 video and names the output by **PC id**, from a map file of `<archive> <pc id>` lines (`convert_map.txt`, written by `movie_ids.py`):
-- video: lanczos 640×336 → 1280×672, letterboxed to 1280×720, WMV2 at 12 Mbit/s;
+- video: lanczos 640×336 → 1280×672, letterboxed to 1280×720, WMV2 at 12 Mbit/s (`--mp4`: H.264 CRF 14 with AAC 256k, for our own player, re/movies.md §6);
 - audio: WMA2 at 192 kbit/s;
 - runs one file at a time, at low priority, with `-threads 2`; existing outputs are skipped.
 

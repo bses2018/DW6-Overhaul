@@ -976,7 +976,9 @@ pacing:   battle motion (camera 0, map units per tick): moving in 540 of 600 one
 
 Not built: GPU time per pass (shadow / scene / post). It needs marks inside the game's render function; worth doing only if the whole-frame numbers differ between the maps.
 
-### 10.4 `[Display] hdr_sync_handoff` (ini only, default 0)
+### 10.4 `[Display] hdr_sync_handoff` (ini only, default 1 since 2026-12-23)
+
+Result 2026-12-23 (4K HDR, cap 116, G-Sync): with fast buffer uploads on, the CPU no longer waits for the GPU inside buffer locks, so the D3D9 frame was still unfinished after Present returned in 650-1,040 of ~1,160 frames per 10 s (0-8 with fast_buffer_locks=0). The author saw "60 fps camera judder at 120". With `hdr_sync_handoff=1`: 0 unfinished frames in every window, a wait of p50 0.54-0.83 / p99 1.5-2.0 ms per frame, and "looks good". Now the default. Without the HDR add-on the wait never runs (it hangs on the add-on's D3D11 present event).
 
 - **1:** at the add-on's D3D11 present event (code 11 of `DW6OV_OnAddonPresent`, which the installed add-on already sends) the core issues an event query on the D3D9 device and polls it with `D3DGETDATA_FLUSH` until the GPU has finished everything up to it, the proxy's `StretchRect` included. Only then does the proxy's handler copy the shared texture. The frame shown is then always the frame just rendered. No add-on rebuild is needed for this part.
   - It is ReShade's own `wait_idle()` in the place RenoDX left it switched off, with a `pause` spin instead of `Sleep(0)` (the main thread is pinned to processor 0, 9.4) and a 100 ms bound. 30 timeouts in a row switch it off for the session (logged).

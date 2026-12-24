@@ -109,6 +109,16 @@ typedef struct DW6OV_Settings {
   uint32_t high_refresh;         /* live battle above 60 fps, simulation kept at 60 ticks/s and blended: 0 off (stock 60), 1 match the display (refresh - 3, or V-Sync), 61..1000 = that frame rate; switching on needs a restart */
   /* loading, appended (game/loading.cpp; live) */
   uint32_t fast_loading;         /* 1: the archive loader does not pause after each 1 MB it reads (stock: up to 50 ms) */
+  /* rendering, appended (gfx/d3d9_hooks.cpp; live) */
+  uint32_t fast_buffer_locks;    /* 1: the game's batch and effect vertex buffers are filled without waiting for the GPU (NOOVERWRITE / DISCARD) */
+  /* frame pacing, appended (game/framerate.cpp; live) */
+  uint32_t unpin_main_thread;    /* 1: the game's main thread may run on any processor (stock: pinned to processor 0 every frame) */
+  /* rendering, appended (gfx/scene_msaa.cpp, docs/re/antialiasing.md 7; live) */
+  uint32_t scene_msaa;           /* multisampling of the 3D battle view: 0 off, 2, 4, 8 (`msaa` above only edits a back buffer the game never multisamples) */
+  /* guest characters, appended (game/slot42.cpp; all three apply at the next game start) */
+  uint32_t menghuo;                 /* 1: Meng Huo is a playable officer; needs his files (installer, Mods tab) */
+  uint32_t menghuo_level50;         /* 1: he is level 50 with every skill; save_guests.dat keeps what he has earned */
+  uint32_t menghuo_unlock_in_battle; /* 1: he is unlocked by a target of Han Zhong (Shu side), 0: there right away */
 } DW6OV_Settings;
 
 typedef uint32_t(__cdecl* PFN_DW6OV_GetApiVersion)(void);

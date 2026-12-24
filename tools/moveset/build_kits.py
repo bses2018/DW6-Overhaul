@@ -15,7 +15,7 @@ Inputs (read only):
                                                  the all-six tables from tools/weapon/port_weapon_tables.py
     extracted/port/weapon/g1m/W069,W072,W093     converted rigid PS2 weapons (docs/formats/g1m_weapon.md)
     extracted/pc/action/weapon/model/*.g1m/.g1t  stock stand-ins for the flexible weapons
-    extracted/pc/effect/efffix.bin               effect instance counts (Yue Ying kit raises effect 287 to 8)
+    extracted/pc/effect/efffix.bin               effect instance counts (the Yue Ying kit's copy: see EFFIX_COUNTS)
     extracted/port/camera/wlview.bin             victory/defeat cameras 0-27 stock + 28-33 PS2 (victory_camera.py build)
     extracted/port/weapon_kits/<Name>/mods/      the flexible weapons (tools/weapon/build_kits.py): converted G1M/G1T,
                                                  the motion container with the weapon banks and weapon refs on, and
@@ -69,8 +69,9 @@ def check_flex_container(base, flex):
 # spawned only for byte < 0xA7 (FUN_004fc1b0), so a target must be 124..290, and it must have a
 # non-zero instance count in efffix.bin (the loader FUN_00583620 skips count-0 effects).
 FX_MAP = {
-    294: (287, 'med', 'PS2 294 is PS2 290 plus two extra blocks (word-sequence ratio 0.87, sizes 150/300 vs 120/200); '
-                      'PS2 290 = PC 287 by identical bullet rows 249/251'),
+    294: (224, 'med', 'the glow of the stock bow and crossbow bullets (rows 8 and 10): 50-200 units, 20 at once, like the '
+                      'bolts of Empires (120-280, 20). Up to 1.0.2 it was 287, by its PS2 relatives, but on the PC that '
+                      'one is 2,200-2,400 units: a purple shockwave'),
     298: (222, 'med', 'PS2 298 = PS2 225 (pool 1176) at ratio 0.98; PS2 225 = PC 222 by identical bullet rows 199-201'),
     299: (210, 'med', 'PS2 bullets 179/180 are byte-identical to PC bullets 76/77 except the effect byte (PS2 moved '
                       'the big one-shot areas from 76/77 to 179/180 and gave them the new effect); PC 76/77 use PC 210'),
@@ -78,6 +79,8 @@ FX_MAP = {
                        'PS2 75 only in +0x0E/+0x31/+0x44/+0x46/+0x51/+0x52); both use PC effect 190'),
     301: (191, 'high', 'PS2 bullet 76 = PC bullet 50 except +0x0E/+0x44/+0x46/+0x47/+0x51; PC 50 uses effect 191'),
 }
+
+FX_SCALE = {294: 10}     # BulletData +0x52 (x 0.1) of the stock rows with that effect; the PS2 rows have 2
 
 # name, set id, container, weapon-model slot, source kind, source file(s)
 CHARS = [
@@ -92,7 +95,9 @@ CHARS = [
 ALT_STANDIN = {'W069_Souhi0': None,               # stock W069 is Cao Pi's own sword: just do not install
                'W072_Taishiji0': 'W138_GeneralHeavy0',
                'W093_Bachou0': 'W057_Kakouen0'}   # the stand-in of the 2026-12-12 in-game run
-EFFIX_COUNTS = {287: 8}   # Yue Ying kit: more simultaneous instances of the bolt substitute (stock 2)
+# Yue Ying kit, from when 287 stood in for her bolts (stock 2). Unused now; the file stays because the installer's
+# Mods tab builds on it and an update has to replace the old one.
+EFFIX_COUNTS = {287: 8}
 EFFIX_REL = 'mods/effect/efffix.bin'
 
 
@@ -128,6 +133,7 @@ def patched_bullets(use_fx):
             old = bd[pc_b * 0x60 + 0x51]
             assert old == 0xFF, (pc_b, old)
             bd[pc_b * 0x60 + 0x51] = new
+            bd[pc_b * 0x60 + 0x52] = FX_SCALE.get(ps2_id, bd[pc_b * 0x60 + 0x52])
             log.append('BulletData row %3d (PS2 %3d): effect PS2 %d -> PC %d (byte %#04x)' % (pc_b, ps2_b, ps2_id, new + 0x7C, new))
     return bytes(bd), log
 

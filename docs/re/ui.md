@@ -93,6 +93,8 @@ The overhaul's own in-game menu, "DW6 Overhaul", is Dear ImGui drawn in our `IDi
 
 The footer draws these with the glyphs of the active prompt style (`prompts::ActiveStyle()`: setting, or the last-used device under Automatic); a help line above it explains the focused setting. Back+Start no longer opens anything: Start alone opens the game's pause menu, and the first of the two buttons always reached the game.
 
+**The game's NAME/LIFE switch.** Action 13 (bit 0x200 at 0x75BEE8, table 0x758230) turns the overhead names and life bars on or off in battle: `FUN_00562000` flips the byte at +0x7A4C of the object at [0x75C55C + 4*player], `FUN_00562060` draws the bars only while it is set, `FUN_00561FC0` / `FUN_00561E80` set it again for the next battle. With it off, officer names still show for a moment, bars never. The Xbox 360 profile (table 0x74C9D8 + 10*0x30, entry 0x74CA00 = 6) has it on button 6, **Back/View (Create/Share)**. Nothing in the overhaul writes the byte or presses that button.
+
 **Input isolation.**
 - While the menu is open, `overlay::BlocksInput()` makes the virtual pads (virtual_pad.cpp `Fill`) and the keyboard proxy (dinput_proxy.cpp) read neutral, the window procedure swallows keyboard/mouse messages, and controls.cpp skips the right-stick feed.
 - **Release latch:** closing sets `g_block_until_release`; the game stays neutral until no pad button and none of Esc/Enter/Space/F10 is held, so the B, Start or L3+R3 that closed the menu never lands in the game. Closing ReShade's overlay sets the same latch (`DW6OV_SetMenuOpen`).

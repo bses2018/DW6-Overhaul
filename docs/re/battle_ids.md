@@ -550,7 +550,7 @@ So the label keys on the force-name id, and two Wei scenarios necessarily share 
   - 56: btl10 cell 3 shows "Wu", should be "Shu".
   - 60: btl06 cell 3 shows "Sun Ce's", should be "Wei".
   - 63: btl02 cell 3 shows "Cao Cao's", should be "Sun Ce's".
-  - Stock cells exist for Shu (btl18 cell 1), Wei (btl16 cell 0) and Sun Ce's (btl06 cell 0). The other two would be generated. Not built.
+  - Stock cells exist for Shu (btl18 cell 1), Wei (btl16 cell 0) and Sun Ce's (btl06 cell 0). The other two would be generated. Built 2026-12-23, see section 12.
 
 ### 11.1 Proposed fix (not applied)
 
@@ -575,3 +575,19 @@ So the label keys on the force-name id, and two Wei scenarios necessarily share 
 - Install as the loose files `mods\ui\battle\btl16_e.lzp` and `btl18_e.lzp` (LINKDATA names `ui/battle/btl16_e.lzp` and `btl18_e.lzp`; loose_files sets zsize 0, as the stock entries are).
 - Sizes and md5: btl16 512,855 bytes, `ef0529b0b4c5e0cd057c9db6c3d40c39`; btl18 486,459 bytes, `b89bb364d26405bbe1de5c36027138ed`.
 - Previews: `btlNN_2_forces_over_grey.png`.
+
+## 12. The winner's name after a PS2 scenario on a stock battle [cells proven, not run in game]
+
+**Symptom (author):** winning Xu Chang with Cao Pi's forces showed "Sun Ce's Forces". The screen draws the force cell of the battle banner (section 11, `k` = the scenario's place among those of its battle), and stock fills unused cells with the first name. All seven PS2 scenarios on stock battles landed on such a cell; the six on the new maps have sheets of their own (section 9).
+
+| PC scenario | Battle | Cell | Showed | Now |
+|---|---|---|---|---|
+| 52 | 5 Guan Du | 2 | Cao Cao's | Yuan Shao's (generated) |
+| 55 | 9 Cheng Du | 1 | Liu Bei's | Liu Zhang's (generated) |
+| 56 | 10 Jing Province | 3 | Wu | Shu (stock art) |
+| 60 | 6 Xu Chang | 3 | Sun Ce's | Cao Pi's (generated) |
+| 61 | 16 Shi Ting | 3 | Wei | Cao Pi's (generated) |
+| 62 | 18 Wu Zhang Plains | 2 | Wei | Cao Pi's (generated) |
+| 63 | 2 Xia Pi | 3 | Cao Cao's | Sun Ce's (stock art) |
+
+`python -I tools/ui/battle_banners.py sides` writes `ui/battle_sides/btlNN_e.lzp`, installed as `mods/ui/battle/btlNN_e.lzp` (step `ui.sides`). It refuses a cell that is not a repeat of the first one, and changes nothing outside the cell. The names are the ones Free Mode shows. The stock scenarios of these battles use other cells, so they are unaffected.

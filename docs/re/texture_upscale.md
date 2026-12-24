@@ -149,7 +149,7 @@ With the replacement hook (a):
 
 ### 3.1 Why not the loose-file window [high]
 
-`loose_files.cpp` serves a file no bigger than the original slot in place. A bigger one is appended past the BIN end, below `kVirtualLimit` = 0x7FFFF800.
+`loose_files.cpp` serves a file no bigger than the original slot in place. A bigger one is appended past the BIN end, below `kVirtualLimit` = 0xFFFFF800 (0x7FFFF800 before 2026-12-24).
 
 The latest log (`DW6 PC\dw6overhaul.log`, 163 overrides) ends its last virtual file at 0x782E9A30. That leaves **125.1 MB**. One stage bank at 2x is already 126 MB.
 

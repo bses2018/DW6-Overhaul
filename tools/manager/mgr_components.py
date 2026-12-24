@@ -10,6 +10,8 @@ Needs (inputs):
     ps2     a supported PS2 disc (SLUS-21774), image or extracted folder
     ps2mov  the same with both movie files: a dual-layer ISO, or a folder with LINKMOV0/1.BIN + .IDX
     x360    the Xbox 360 disc, image or folder      jp      the Japanese PC release (or its two voice files)
+    jp_ps2  the Japanese PS2 disc (Shin Sangoku Musou 5 Special), image or folder: optional, voice_jp only
+    jp_any  jp, or jp_ps2 with ffmpeg (the Japanese voices from the Japanese PS2 disc alone): voice_jp
     ffmpeg  ffmpeg.exe (bin\\ffmpeg.exe in the release: never asked of the player)
     gpu     dw6tex.exe + Real-ESRGAN (local texture run)
     pack    a texture pack archive or folder        bin     the built dinput8.dll in the release
@@ -76,13 +78,22 @@ COMPONENTS = [
               'maps play stand-in PC tracks.',
               needs=['pc', 'ps2', 'ffmpeg'], requires=['ps2_content'], build=['bgm'], size='170 MB'),
     Component('voice_jp', 'Japanese voices',
-              'Battle dialogue in Japanese, from your own copy of the Japanese PC release (Shin Sangoku Musou '
-              '5): point the manager at its installed game folder. Not included in the download. Works without '
-              'a PS2 disc: then the Japanese bank holds the PC lines. With the PS2 voices, the PS2-only lines are '
-              'added in English (the PS2 disc has no Japanese track); installing the PS2 voices later rebuilds '
-              'this bank with them. Switch it in the overhaul menu: Audio > Voices (applies at game start).',
-              needs=['pc', 'jp'], requires=['core'], build=['voice_jp_pc'], default=False, default_if='jp',
-              size='210-240 MB'),
+              'Battle dialogue, battle shouts and grunts in Japanese, from your own copy of the Japanese PC release '
+              '(Shin Sangoku Musou '
+              '5, its installed game folder) or of the Japanese PS2 disc (Shin Sangoku Musou 5 Special, either of '
+              'its two discs). Not included in the download. The Japanese PS2 disc alone is enough: every line, the '
+              'original game\'s and the PS2-only ones, is then converted from it. The PC release sounds clearer '
+              '(the PS2 voices are 22 kHz), so with both, its clips are used for the original game and the PS2 '
+              'disc only for the PS2-only lines (the new characters, Musou modes and battles). With the PC release '
+              'alone those lines are in English, since the North American PS2 disc has no Japanese track. Works '
+              'without the PS2 voices: then the Japanese bank holds the original game\'s lines. Installing the PS2 '
+              'voices later rebuilds this bank with them. The shouts and grunts of the officers and soldiers come from '
+              'the same copies: the PC release first, else the PS2 disc, which has 680 of the 755 (all of the 41 '
+              'playable officers; a few sounds of the generic officers and soldiers stay English). Switch it all '
+              'in the overhaul menu: Audio > Voices (applies '
+              'at game start).',
+              needs=['pc', 'jp_any'], requires=['core'], build=['voice_jp_pc'], default=False, default_if='jp_any',
+              size='240-310 MB'),
     Component('movies_x360', 'HD movies from the Xbox 360 disc',
               'The 192 cutscenes in the Xbox 360 versions: 1280x720, 2-5x the bitrate, 5.1 sound, in place of '
               'the PC ones. Needs your Xbox 360 disc (the image, or a folder of its files).',
@@ -120,7 +131,11 @@ def ini_entries(cid):
 NEED_TEXT = {'pc': 'the PC game folder', 'ps2': 'a supported PS2 disc',
              'ps2mov': 'the PS2 movie files: a full dual-layer ISO, or a folder with LINKMOV0/1.BIN and .IDX',
              'x360': 'the Xbox 360 disc (image or folder)', 'jp': 'the Japanese PC release',
+             'jp_ps2': 'the Japanese PS2 disc (Shin Sangoku Musou 5 Special)',
+             'jp_any': 'the Japanese PC release or the Japanese PS2 disc (Shin Sangoku Musou 5 Special; with '
+                       'bin\\ffmpeg.exe)',
              'ffmpeg': 'bin\\ffmpeg.exe (part of the release download: unzip the release again)',
+             'empires': 'your Dynasty Warriors 6: Empires disc for the PS3',
              'gpu': 'dw6tex.exe + Real-ESRGAN', 'pack': 'a texture pack', 'bin': 'the built dinput8.dll',
              'addon': 'the built HDR add-on'}
 
@@ -179,16 +194,29 @@ def jp_on_ps2(ids):
     return 'voice_jp' in ids and 'ps2_voices' in ids
 
 
-def build_components(ids):
+def build_components(ids, have=None):
     """build_all --components for the selected manager components. voice_jp is build_all's voice_jp (on the
-    built PS2 English bank) with the PS2 voices, else voice_jp_pc (on the stock bank, no PS2 disc needed)."""
+    built PS2 English bank) with the PS2 voices, else voice_jp_pc (on the stock bank, no PS2 disc needed). With
+    the PS2 voices and a usable Japanese PS2 disc (have['jp_ps2']) it is voice_jp_ps2: the same bank with the
+    PS2-only lines in Japanese. Without the PS2 voices the Japanese PS2 disc is not used for them (no PS2 lines).
+    Without the Japanese PC release (have['jp'] false; a have without 'jp' counts as having it) and with the
+    Japanese PS2 disc, every Japanese clip comes from the disc: voice_jp_ps2only with the PS2 voices, else
+    voice_jp_ps2only_pc.
+    voice_jp also builds the Japanese battle shouts, with or without the PS2 voices: se_jp with both sources,
+    se_jp_pc / se_jp_ps2 with one."""
+    h = have or {}
     out = []
     for cid in ids:
         for b in BY_ID[cid].build:
-            if b == 'voice_jp_pc' and jp_on_ps2(ids):
-                b = 'voice_jp'
+            if b == 'voice_jp_pc' and not h.get('jp', True) and h.get('jp_ps2'):
+                b = 'voice_jp_ps2only' if jp_on_ps2(ids) else 'voice_jp_ps2only_pc'
+            elif b == 'voice_jp_pc' and jp_on_ps2(ids):
+                b = 'voice_jp_ps2' if h.get('jp_ps2') else 'voice_jp'
             if b not in out:
                 out.append(b)
+        if cid == 'voice_jp':
+            out.append('se_jp_ps2' if not h.get('jp', True) and h.get('jp_ps2') else
+                       'se_jp' if h.get('jp_ps2') else 'se_jp_pc')
     return out
 
 
@@ -207,4 +235,9 @@ for _c in COMPONENTS:
         BUILD_TO_COMPONENT.setdefault(_b, _c.id)
 BUILD_TO_COMPONENT['ui_hires'] = 'textures_gpu'
 BUILD_TO_COMPONENT['voice_jp'] = 'voice_jp'
+BUILD_TO_COMPONENT['voice_jp_ps2'] = 'voice_jp'
+BUILD_TO_COMPONENT['voice_jp_ps2only'] = 'voice_jp'
+BUILD_TO_COMPONENT['voice_jp_ps2only_pc'] = 'voice_jp'
+for _b in ('se_jp', 'se_jp_pc', 'se_jp_ps2'):
+    BUILD_TO_COMPONENT[_b] = 'voice_jp'
 BUILD_TO_COMPONENT['base'] = 'ps2_content'

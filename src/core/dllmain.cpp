@@ -8,6 +8,7 @@
 #include "core/pacing.h"
 #include "game/game.h"
 #include "game/ps2content.h"
+#include "game/slot42.h"
 #include "gfx/d3d9_hooks.h"
 #include "input/gamepad.h"
 #include "input/xinput_bridge.h"
@@ -45,6 +46,7 @@ void Startup() {
     // Battles 25-29 exist only on the new maps; without this their loading screen crashes.
     dw6::game::InstallPs2Battles(dw6::config::Get().ps2_maps);
     dw6::game::InstallPs2Content();
+    dw6::game::InstallSlot42();  // follows the save hooks of roster.cpp and ps2content.cpp
     dw6::game::InstallPs2Hits(dw6::config::Get().ps2_content);
     dw6::game::InstallEngineFixes();
     dw6::game::InstallLoadingPatches();  // after framerate.cpp's Sleep / WaitForSingleObject hooks

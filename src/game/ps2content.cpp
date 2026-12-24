@@ -40,6 +40,8 @@
 #include "core/log.h"
 #include "game/game.h"
 #include "game/sel_wheel.h"
+#include "game/slot42.h"
+#include "game/slot42_content.h"
 
 namespace dw6::game {
 
@@ -83,6 +85,7 @@ constexpr uintptr_t kLiveSave = addr::OptionsSingleton;  // 0x7B2A88, FUN_0060e5
 constexpr uint32_t kSaveSize = 0x33D18;
 constexpr uint32_t kSaveChars = 0xBFC;      // + char * 0xA8: byte, unlocked
 constexpr uint32_t kSaveCharStride = 0xA8;
+constexpr uint32_t kSaveRecords = 0xB58;    // the officer records themselves
 constexpr uint32_t kSaveScenarios = 0x2640; // + s * 0x14: +0xC cleared, +0xD ranks, +0x10 available
 constexpr uint32_t kScnRecSize = 0x14;
 constexpr uint32_t kSaveRows = 0x29C4;      // + row * 4: +0 unlocked, +1 cleared
@@ -313,7 +316,10 @@ bool RowPlayable(int row) {
 
 bool RowUnlocked(int row, const uint8_t* save) {
   if (row < kFirstNewRow || row >= kRows) return false;
-  return g_side.rows[row].unlocked || save[kSaveChars + kRowChar[row] * kSaveCharStride] != 0;
+  const uint32_t at = kRowChar[row] * kSaveCharStride + kSaveChars;
+  // With the 42nd slot the live officer records are outside the save object.
+  const uint8_t* records = Slot42Records();
+  return g_side.rows[row].unlocked || (records ? records[at - kSaveRecords] : save[at]) != 0;
 }
 
 int RowOfChar(int ch) {
@@ -340,14 +346,13 @@ uint16_t MovieOrNone(uint16_t id) {
   if (id >= 0x100) return kMovieNone;  // movie screen gate is 0x100 after B-MOVGATE
   if (id < kMovieNoneU8) return id;    // shipped PC movie
   wchar_t name[32];
-  swprintf_s(name, L"mods\\movie\\movie%03u.wmv", id);
-  const std::wstring path = config::GameDir() + name;
-  const DWORD a = GetFileAttributesW(path.c_str());
-  if (a == INVALID_FILE_ATTRIBUTES || (a & FILE_ATTRIBUTE_DIRECTORY)) {
-    ++g_missing_movies;
-    return kMovieNone;
+  for (const wchar_t* ext : {L"wmv", L"mp4"}) {  // movies.cpp plays either
+    swprintf_s(name, L"mods\\movie\\movie%03u.%s", id, ext);
+    const DWORD a = GetFileAttributesW((config::GameDir() + name).c_str());
+    if (a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_DIRECTORY)) return id;
   }
-  return id;
+  ++g_missing_movies;
+  return kMovieNone;
 }
 
 // The extended ring pack (stock 37 textures + 12, tools/ui/stsel_art.py) is recognised by the
@@ -1008,7 +1013,7 @@ void __cdecl ClearPost() {
 }
 
 // --- save.dat flow ------------------------------------------------------------
-std::wstring SidePath() {
+std::wstring SaveFolderPath(const wchar_t* name) {
   // The game's save directory buffer (CSIDL 5 based). Content not verified:
   // accept it only if it looks like an absolute path.
   const char* buf = reinterpret_cast<const char*>(kSavePathBuf);
@@ -1018,12 +1023,14 @@ std::wstring SidePath() {
     const size_t slash = dir.find_last_of("\\/");
     if (dir.size() > 4 && _stricmp(dir.c_str() + dir.size() - 4, ".dat") == 0 && slash != std::string::npos)
       dir.resize(slash);
-    return std::wstring(dir.begin(), dir.end()) + L"\\save_ps2.dat";
+    return std::wstring(dir.begin(), dir.end()) + L"\\" + name;
   }
   wchar_t docs[MAX_PATH] = {};
   if (FAILED(SHGetFolderPathW(nullptr, CSIDL_PERSONAL, nullptr, 0, docs))) return L"";
-  return std::wstring(docs) + L"\\KOEI\\Dynasty Warriors 6\\Savedata\\save_ps2.dat";
+  return std::wstring(docs) + L"\\KOEI\\Dynasty Warriors 6\\Savedata\\" + name;
 }
+
+std::wstring SidePath() { return SaveFolderPath(L"save_ps2.dat"); }
 
 bool ReadSide(SideSave& out, bool& present) {
   present = false;
@@ -1105,8 +1112,11 @@ void OnSaveLoaded(uint8_t* dst) {
 }
 
 void* __cdecl LiveToSave(void* dst, const void* src, size_t n) {  // K-STORE1-5
+  const bool live = reinterpret_cast<uintptr_t>(src) == kLiveSave;
+  if (live) Slot42BeforeStore(LiveSave());
   void* r = CrtMemcpy(dst, src, n);
-  if (!g_active || reinterpret_cast<uintptr_t>(src) != kLiveSave) return r;
+  if (live) Slot42AfterStore(static_cast<uint8_t*>(dst));
+  if (!g_active || !live) return r;
   AcquireSRWLockExclusive(&g_side_lock);
   g_staging_side = g_side;
   ReleaseSRWLockExclusive(&g_side_lock);
@@ -1122,6 +1132,7 @@ void __cdecl OnSaveWritten(int result) {  // worker thread, after FUN_00610880
   const SideSave copy = g_staging_side;
   ReleaseSRWLockShared(&g_side_lock);
   WriteSide(copy);
+  Slot42OnSaveWritten(reinterpret_cast<const uint8_t*>(kStagingSave));
 }
 
 void __cdecl OnSaveRead(int result) {  // worker thread, after FUN_00610830
@@ -1136,6 +1147,7 @@ void __cdecl OnSaveRead(int result) {  // worker thread, after FUN_00610830
   AcquireSRWLockExclusive(&g_side_lock);
   g_staging_side = s;
   ReleaseSRWLockExclusive(&g_side_lock);
+  Slot42OnSaveRead(reinterpret_cast<uint8_t*>(kStagingSave));
 }
 
 // --- select screen (D-SELBUILD post, K-SELPREV/NEXT/TICK) --------------------
@@ -1607,6 +1619,9 @@ __declspec(naked) void Thunk_LoadScenario() {
     call eax
     push eax
     call ScnFilePost
+    push dword ptr [esi]  // the file in memory, null if the read failed
+    call Slot42FixScenario
+    add esp, 4
     pop eax
     ret 4
   }
@@ -1886,6 +1901,10 @@ void __cdecl WinCamNote(int set, int cam, uint32_t count) {
 // when the loaded wlview.bin holds both of its entries, so a stock wlview.bin keeps the stock cameras.
 __declspec(naked) void Cave_WinCam() {
   __asm {
+    cmp eax, 65  // Meng Huo (slot42_content.cpp): Xu Zhu's camera, he has Xu Zhu's build
+    jne stock_set
+    mov eax, 17
+  stock_set:
     cmp eax, 0x30
     jge zero
     movzx ecx, byte ptr g_wincam_set[eax]
@@ -2187,13 +2206,14 @@ __declspec(naked) void Cave_Fl13() {  // EDX = column
   }
 }
 
-// C-NAMEDCAP: compacts the unit-type list to its named characters (<= 0x28, the only ones the
+// C-NAMEDCAP: compacts the unit-type list to its named characters (<= 0x28, or 0x29 with Meng Huo; the only ones the
 // loop stores) and keeps at most the 10 the pair array holds. Identical result for <= 10.
 uint32_t __cdecl NamedCap(uint32_t* list, uint32_t n) {
   constexpr uint32_t kPairs = 10;
+  const uint32_t last = Slot42ContentActive() ? 41 : 40;
   uint32_t out = 0, dropped = 0;
   for (uint32_t i = 0; i < n && i < 0x1D3; ++i) {
-    if (list[i] > 0x28) continue;
+    if (list[i] > last) continue;
     if (out < kPairs)
       list[out++] = list[i];
     else
@@ -2379,6 +2399,9 @@ bool DetourSite(const char* name, void* hook, void** orig) {
 
 void Ps2OnNewSave(uint8_t* save) { OnNewSave(save); }
 void Ps2OnSaveLoaded(uint8_t* live) { OnSaveLoaded(live); }
+bool Ps2ContentActive() { return g_active; }
+std::wstring SaveFolderFile(const wchar_t* name) { return SaveFolderPath(name); }
+uint32_t SaveCrc32(const void* data, size_t n) { return Crc32(data, n); }
 
 void InstallPs2Content() {
   // Test stages (docs/re/engine_extension.md section 4): 0 off, 1 verify only,

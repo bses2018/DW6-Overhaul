@@ -83,6 +83,10 @@ struct GameScope {
 
 // d3d9 Present hook entry: closes the frame that ends here.
 void OnPresent();
+// More lines for the 10 s block, written after the per-screen lines (d3d9_hooks.cpp: the buffer
+// lock callers; engine_fixes.cpp: the game arena). secs: the window's length. Up to 4.
+using ExtraReport = void (*)(double secs);
+void AddExtraReport(ExtraReport fn);
 // Game thread: the main loop enters `p` now (framerate.cpp, d3d9_hooks.cpp).
 void Mark(Phase p);
 // Game thread, once per main-loop iteration (framerate.cpp, at the limiter):

@@ -500,14 +500,14 @@ The rules, in order:
 
 | PS2 effect | PC effect (byte) | Rows | Conf | Note |
 |---|---|---|---|---|
-| 294 | **287** (0xA3) | 12, 42, 48, 54, 58, 70, 90, 134, 216 | med | Rule 2 via PS2 290; no PC row is a relocated twin (the nearest PC rows, 34/85 and 182, differ in size, flags and damage). **Stock PC 287 has count 2**, while Yue Ying fires 3–6 bolts per volley (FUN_0051f9e0). The Yue Ying kit therefore ships `mods/effect/efffix.bin`: stock, with effect 287's count set to 8 (untested; delete it to go back to 2). Alternatives: 286 (via PS2 289), or 252 (count 10, used by the bolt-shaped PC bullet 182, but with no content evidence). The scale stays 0.2 as on PS2; 294's own sizes are 1.25–1.5× PS2 290's, so the PC glow may look smaller than on PS2. |
+| 294 | **224** (0x64), scale 1.0 | 12, 42, 48, 54, 58, 70, 90, 134, 216 | med | Since 1.1.0: effect and scale of the stock bow and crossbow bullets (rows 8 and 10, bit 18 set like the bolts): sprites of 50-200 units, count 20. Empires' own bolt effect (274) has 120-280 units at scale 0.2, count 20. Not seen in game yet. **Until 1.0.2 it was 287** (rule 2 via PS2 290), whose PC version has sprites of 2,200-2,400 units: a player saw 'massive purple shockwaves'. The kit still ships `mods/effect/efffix.bin` with 287's count at 8 (unused): the Mods tab builds on that file. |
 | 298 | **222** (0x62) | 82 | med | Rule 2: PS2 225 at 0.98. PC 222 is the common wave of bullets 199–201. |
 | 299 | **210** (0x56) | 179, 180 | med | Rule 1: identical rows PC 76/77. The content match (rule 2) would give 186. |
 | 300 | **190** (0x42) | 75 | high | Rule 1 |
 | 301 | **191** (0x43) | 76, 77 | high | Rule 1 |
 | 302–307 | none | – | – | No data path (8.2). For documentation only: 302–305 → 253 (rule 1 via bullets 170/171; the colour is lost), 307 → 211, 306 none. |
 
-**Spawn path.** 287 and 222 are used on PC only by bullets without flag bit 18 (one-shot), while the bolt rows and row 82 have bit 18 (attached). Stock uses one effect on both paths (203 and 204 on rows 66–69 without the bit, and on 175–177 and 205 with it), so the path does not restrict the choice. It is still an in-game check.
+**Spawn path.** 222 (and 287, no longer used) appear on PC only with bullets without flag bit 18 (one-shot), while row 82 has bit 18 (attached). Stock uses one effect on both paths (203 and 204 on rows 66–69 without the bit, and on 175–177 and 205 with it), so the path does not restrict the choice. It is still an in-game check.
 
 `build_kits.py --no-fx` writes the rows with 0xFF instead (no effect, as `port_weapon_tables.py` does) and leaves out the efffix override. `preflight.py kits` checks that every new bullet's effect byte is below 0xA7 and that its count is non-zero.
 

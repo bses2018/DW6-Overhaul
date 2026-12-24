@@ -24,6 +24,7 @@
 #include "game/game.h"
 #include "gfx/d3d9_hooks.h"
 #include "gfx/prompt_glyphs.h"
+#include "gfx/scene_msaa.h"
 #include "input/gamepad.h"
 
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND, UINT, WPARAM, LPARAM);
@@ -293,6 +294,13 @@ const Help kHelp[] = {
     {"fast_loading", "Shorter loading. The game's loader pauses after every 1 MB it reads (up to 50 ms each, "
                      "meant for the slow DVD drives of 2008); On skips that pause. Off: as shipped. Applies at "
                      "once, from the next thing the game loads."},
+    {"fast_buffer_locks", "Smoother frames. Each frame the game refills a few small vertex buffers (batched sprites, "
+                          "particles and effects) and waits for the graphics card to finish with them first, up to "
+                          "about 4 ms a frame. On: it writes to the part the card is not using and goes on at once. "
+                          "Off: as shipped. Applies at once."},
+    {"unpin_main_thread", "Fewer random stutters on busy PCs. The game ties its main thread to your first CPU core "
+                          "every frame, so when another program or a driver is busy on that core the game waits for "
+                          "it. On: Windows may run the game on any core. Off: as shipped. Applies at once."},
     {"vsync", "On: no tearing; the display paces the frames (adds a little input lag). Off: the lowest lag; pair it "
               "with the frame rate limit, or with G-Sync / FreeSync. Applies on the next resolution change or "
               "restart."},
@@ -350,6 +358,11 @@ const Help kHelp[] = {
     {"post_aa", "Smooths jagged edges on the 3D scene only; the HUD and text stay sharp. Off: as shipped. FXAA: "
                 "the cheapest, slightly blurs textures. SMAA: cleaner edges and sharper textures (recommended), "
                 "still cheap. Works with HDR. Applies at once."},
+    {"scene_msaa", "True multisampling of the 3D battle view: steadier edges on characters, weapons and buildings, "
+                   "with less crawling in motion than FXAA or SMAA. It smooths outlines, not leaves, hair strands "
+                   "or shimmer inside textures, so keep Anti-aliasing above on SMAA as well. Costs graphics card "
+                   "time and video memory: at 4K with HDR about 0.2 GB for 2x, 0.4 GB for 4x and 0.8 GB for 8x; "
+                   "try 4x first. HUD and menus are not touched. Off: as shipped. Applies at once."},
     {"shadow_stable", "Stops battle shadows crawling and shimmering when the camera moves (a fixed, steadier "
                       "shadow projection). Near shadows can look a little softer: pair it with 4096 or 8192 "
                       "shadow resolution. Off: the original shadows. Applies at once."},
@@ -386,9 +399,22 @@ const Help kHelp[] = {
     {"renbu_mode", "Off: Renbu builds up with hits, decays over time and drops when you are hit, as shipped. "
                    "On: your Renbu rank stays at the highest rank your officer has unlocked, from the start of "
                    "each battle (no build-up, no decay, no loss). AI officers are unchanged. Applies at once."},
-    {"voice_language", "Character voices. English: as shipped. Japanese: the original Japanese cast; needs the "
-                       "Japanese voice bank in mods\\sound\\voice_jp\\ (English is used without it). Subtitles, and "
-                       "lines that exist only on PS2, stay English. Applies the next time the game starts."},
+    {"voice_language", "Character voices. English: as shipped. Japanese: the original Japanese cast, in the dialogue "
+                       "and in the battle shouts and grunts; needs the Japanese voice files in "
+                       "mods\\sound\\voice_jp\\ and mods\\sound\\se_jp\\ (English is used without them). "
+                       "Subtitles, and sounds your Japanese copy does not have, stay English. Applies the next time "
+                       "the game starts."},
+    // Gameplay, guest characters
+    {"menghuo", "Meng Huo as a playable officer in the Other list. Needs his files: install them in the overhaul "
+                "installer, Mods tab. Off: he is gone from the lists, and his progress is kept. Applies the next "
+                "time the game starts."},
+    {"menghuo_level50", "Meng Huo is level 50 with all 49 skills, which also opens his second outfit. What he has "
+                        "earned himself is kept: switch this off and it is back. Experience he gains while this is on "
+                        "does not count. Other officers are not changed. Applies the next time the game starts."},
+    {"menghuo_unlock_in_battle", "Off: Meng Huo can be chosen right away. On: you unlock him in Musou mode, in the "
+                                 "Battle of Han Zhong on the Shu side, with the target \"Take West Fort and Northeast "
+                                 "Fort in 15 min.\" Once you have him he stays unlocked. Applies the next time the "
+                                 "game starts."},
 };
 
 // Tall enough for the longest help text at this width (the help box never
@@ -883,6 +909,8 @@ bool Page(int page, const DW6OV_Settings& s) {
         }
       }
       changed |= Toggle("Fast loading", "fast_loading", s.fast_loading);
+      changed |= Toggle("Fast buffer uploads", "fast_buffer_locks", s.fast_buffer_locks);
+      changed |= Toggle("Free main thread", "unpin_main_thread", s.unpin_main_thread);
       changed |= SliderU("Frame rate limit", "fps_limit", s.fps_limit, 0, 240,
                          s.fps_limit ? "%d fps" : "Unlimited");
       if (s.fps_limit != 0 && s.fps_limit < 60)
@@ -933,6 +961,15 @@ bool Page(int page, const DW6OV_Settings& s) {
       ImGui::EndDisabled();
       static const char* aa[] = {"Off", "FXAA", "SMAA"};
       changed |= Combo("Anti-aliasing", "post_aa", s.post_aa, aa, 3);
+      static const char* msaa[] = {"Off", "2x", "4x", "8x"};
+      int ms = s.scene_msaa >= 8 ? 3 : s.scene_msaa >= 4 ? 2 : s.scene_msaa >= 2 ? 1 : 0;
+      if (ComboIdx("MSAA (battle view)", "scene_msaa", &ms, msaa, 4)) {
+        config::Set("scene_msaa", ms ? 1 << ms : 0);
+        changed = true;
+      }
+      char msaa_status[256];
+      gfx::scene_msaa::Status(msaa_status, sizeof(msaa_status));
+      if (msaa_status[0]) Note(msaa_status);
       changed |= Toggle("Stable shadows", "shadow_stable", s.shadow_stable);
       static const char* shadow[] = {"1024 (stock)", "2048", "4096", "8192"};
       static const float shadow_vals[] = {1, 2, 4, 8};
@@ -1012,6 +1049,13 @@ bool Page(int page, const DW6OV_Settings& s) {
            "each battle, with no build-up, no decay and no loss when hit. Base officers have ranks 1-2; "
            "the skill tree's \"Unlocks Renbu Rank 3\" and \"Unlocks the highest Renbu rank\" raise it. "
            "AI officers are unchanged. Applies at once.");
+      ImGui::SeparatorText("Meng Huo");  // game/slot42.cpp, all at start
+      changed |= Toggle("Playable", "menghuo", s.menghuo);
+      ImGui::BeginDisabled(!s.menghuo);
+      changed |= Toggle("Start at level 50", "menghuo_level50", s.menghuo_level50);
+      changed |= Toggle("Unlock him in battle", "menghuo_unlock_in_battle", s.menghuo_unlock_in_battle);
+      ImGui::EndDisabled();
+      Note("These three apply the next time the game starts.");
       break;
     }
     case 5: {  // Audio

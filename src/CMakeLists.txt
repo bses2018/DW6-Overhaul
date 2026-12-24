@@ -26,6 +26,9 @@ add_library(dw6overhaul SHARED
   game/ps2content.cpp
   game/ps2maps.cpp
   game/ps2battles.cpp
+  game/slot42.cpp
+  game/slot42_content.cpp
+  game/slot42_voice.cpp
   game/ps2hits.cpp
   game/renbu_aura.cpp
   game/renbu_musou.cpp
@@ -37,8 +40,12 @@ add_library(dw6overhaul SHARED
   gfx/debug_capture.cpp
   gfx/prompt_glyphs.cpp
   gfx/post_aa.cpp
+  gfx/scene_msaa.cpp
   gfx/movie_filter.cpp
   gfx/texture_replace.cpp
+  video/movie_player.cpp
+  video/movie_surface.cpp
+  video/movie_shell.cpp
   input/dinput_proxy.cpp
   input/virtual_pad.cpp
   input/gamepad.cpp
@@ -76,6 +83,17 @@ foreach(pass Edge Blend Neighbor)
 endforeach()
 target_sources(dw6overhaul PRIVATE ${SMAA_HEADERS})
 
+# Scene MSAA: the frame copied back into the multisampled target (gfx/scene_msaa_core.h).
+set(SCENE_MSAA_HLSL ${CMAKE_CURRENT_SOURCE_DIR}/gfx/shaders/scene_msaa.hlsl)
+add_custom_command(
+  OUTPUT ${SHADER_OUT}/scene_msaa_ps.h ${SHADER_OUT}/scene_msaa_vs.h
+  COMMAND ${CMAKE_COMMAND} -E make_directory ${SHADER_OUT}
+  COMMAND ${FXC} /nologo /O3 /T ps_3_0 /E PSMain /Vn kSceneMsaaPS /Fh ${SHADER_OUT}/scene_msaa_ps.h ${SCENE_MSAA_HLSL}
+  COMMAND ${FXC} /nologo /T vs_3_0 /E VSMain /Vn kSceneMsaaVS /Fh ${SHADER_OUT}/scene_msaa_vs.h ${SCENE_MSAA_HLSL}
+  DEPENDS ${SCENE_MSAA_HLSL}
+  COMMENT "Compiling scene MSAA shaders")
+target_sources(dw6overhaul PRIVATE ${SHADER_OUT}/scene_msaa_ps.h ${SHADER_OUT}/scene_msaa_vs.h)
+
 # FSR 1 movie upscaling shaders (gfx/movie_filter.cpp).
 set(MOVIE_FSR_HLSL ${CMAKE_CURRENT_SOURCE_DIR}/gfx/shaders/movie_fsr.hlsl)
 add_custom_command(
@@ -88,11 +106,23 @@ add_custom_command(
   COMMENT "Compiling FSR 1 movie shaders")
 target_sources(dw6overhaul PRIVATE ${SHADER_OUT}/movie_fsr_vs.h ${SHADER_OUT}/movie_easu_ps.h ${SHADER_OUT}/movie_rcas_ps.h)
 
+# MP4 movie frames: YUV -> RGB (video/movie_surface.cpp; also used by movie_player_test).
+set(MOVIE_YUV_HLSL ${CMAKE_CURRENT_SOURCE_DIR}/gfx/shaders/movie_yuv.hlsl)
+add_custom_command(
+  OUTPUT ${SHADER_OUT}/movie_yuv_vs.h ${SHADER_OUT}/movie_yuv_ps.h
+  COMMAND ${CMAKE_COMMAND} -E make_directory ${SHADER_OUT}
+  COMMAND ${FXC} /nologo /T vs_3_0 /E VSMain /Vn kMovieYuvVS /Fh ${SHADER_OUT}/movie_yuv_vs.h ${MOVIE_YUV_HLSL}
+  COMMAND ${FXC} /nologo /O3 /T ps_3_0 /E PSMain /Vn kMovieYuvPS /Fh ${SHADER_OUT}/movie_yuv_ps.h ${MOVIE_YUV_HLSL}
+  DEPENDS ${MOVIE_YUV_HLSL}
+  COMMENT "Compiling MP4 movie shaders")
+target_sources(dw6overhaul PRIVATE ${SHADER_OUT}/movie_yuv_vs.h ${SHADER_OUT}/movie_yuv_ps.h)
+
 target_include_directories(dw6overhaul PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_SOURCE_DIR}/include ${SHADER_OUT})
 target_compile_definitions(dw6overhaul PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX DIRECTINPUT_VERSION=0x0800 _CRT_SECURE_NO_WARNINGS)
 target_compile_options(dw6overhaul PRIVATE /W4 /permissive- /utf-8)
 # Mid-function caves in ps2content.cpp do not save xmm registers: keep SSE out
 # of that file (see the note above its thunks).
 set_source_files_properties(game/ps2content.cpp game/ps2maps.cpp game/ps2battles.cpp game/ps2hits.cpp PROPERTIES COMPILE_OPTIONS "/arch:IA32")
-target_link_libraries(dw6overhaul PRIVATE minhook imgui SDL3::SDL3-static dxguid shlwapi winmm gdiplus)
+target_link_libraries(dw6overhaul PRIVATE minhook imgui SDL3::SDL3-static dxguid shlwapi winmm gdiplus
+  mfuuid strmiids ole32)  # interface ids only: Media Foundation itself is loaded at run time (movie_player.cpp)
 set_target_properties(dw6overhaul PROPERTIES OUTPUT_NAME dinput8)

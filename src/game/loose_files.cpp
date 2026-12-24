@@ -32,7 +32,10 @@
 //
 // mods\sound\voice_jp\{voiceidx.bin,voice.bin} is the Japanese voice bank: with
 // [Audio] voice_language=1 (UseJapaneseVoices, voice_bank.cpp) it is mapped onto
-// the sound/voice/ entries in place of any English loose bank.
+// the sound/voice/ entries in place of any English loose bank. In the same way
+// mods\sound\se_jp\{seidx.bin,se.bin} (UseJapaneseSoundBank) stands in for the
+// sound/se/ entries: the battle shouts and grunts. It is never larger than the
+// stock bank, so it sits in place and uses none of the space past the BIN end.
 
 #include <windows.h>
 
@@ -73,8 +76,11 @@ struct Override {
 };
 
 constexpr uint32_t kAlign = 0x800;
-// Stay below 2 GB: the loader does its offset arithmetic in int.
-constexpr uint64_t kVirtualLimit = 0x7FFFF800;
+// The game keeps BIN offsets in unsigned 32-bit fields and seeks with a 64-bit SetFilePointer (FUN_006106e0,
+// high dword 0), so everything below 4 GB can be read. Its size check (FUN_00401140) takes only the low
+// dword of GetFileSize, and a seek result of 0xFFFFFFFF counts as an error: ending one block short of 4 GB
+// keeps clear of both. tests/loose_files_test.cpp runs the game's own reader over this range.
+constexpr uint64_t kVirtualLimit = 0xFFFFF800;
 
 std::vector<Override> g_overrides;  // sorted by start; immutable once patched
 std::vector<std::filesystem::path> g_virtual_paths;  // by virtual id
@@ -111,6 +117,7 @@ void ScanMods() {
   if (!std::filesystem::is_directory(root, ec)) return;
 
   const bool jp_voices = UseJapaneseVoices();
+  const bool jp_shouts = UseJapaneseSoundBank();
   std::unordered_map<std::wstring, uint32_t> by_name;
   const auto* names = reinterpret_cast<const char* const*>(addr::LinkNameTable);
   for (uint32_t i = 0; i < addr::LinkEntryCount; ++i) {
@@ -125,11 +132,14 @@ void ScanMods() {
     const auto rel = NormalizeKey(std::filesystem::relative(it->path(), root, ec).wstring());
     if (rel.rfind(L"movie/", 0) == 0) continue;  // mods\movie is handled by movies.cpp
     if (rel.rfind(L"ps2/", 0) == 0) continue;    // mods\ps2 holds virtual files (ps2content.cpp)
+    if (rel.rfind(L"guests/", 0) == 0) continue;  // the same for added officers (slot42_content.cpp)
     if (rel.rfind(L"textures/", 0) == 0) continue;  // mods\textures: D3D9 replacements (texture_replace.cpp)
     if (rel.rfind(L"renbu_aura/", 0) == 0) continue;  // mods\renbu_aura: the same, for [Quality] renbu_aura=2
     if (rel.rfind(L"bgm/", 0) == 0) continue;    // mods\bgm: the 43-stream BGM pack, opened by path (ps2content.cpp)
     if (rel.rfind(L"sound/voice_jp/", 0) == 0) continue;  // mapped below when selected
     if (jp_voices && (rel == L"sound/voice/voiceidx.bin" || rel == L"sound/voice/voice.bin")) continue;
+    if (rel.rfind(L"sound/se_jp/", 0) == 0) continue;  // the same
+    if (jp_shouts && (rel == L"sound/se/seidx.bin" || rel == L"sound/se/se.bin")) continue;
     const auto found = by_name.find(rel);
     if (found == by_name.end()) {
       LOG("mods: %ls does not match any LINKDATA path - ignored", rel.c_str());
@@ -143,18 +153,25 @@ void ScanMods() {
     g_overrides.push_back({found->second, 0, static_cast<uint32_t>(size), it->path()});
   }
 
-  // Japanese voice bank: the same two entries, served from mods\sound\voice_jp\.
-  for (const wchar_t* name : {L"voiceidx.bin", L"voice.bin"}) {
-    if (!jp_voices) break;
-    const auto found = by_name.find(std::wstring(L"sound/voice/") + name);
-    const std::filesystem::path path = root / L"sound" / L"voice_jp" / name;
+  // Japanese banks: the same entries, served from mods\sound\voice_jp\ (dialogue) and mods\sound\se_jp\ (shouts).
+  struct JapaneseFile {
+    bool use;
+    const wchar_t *dir, *jp_dir, *name;
+  };
+  for (const JapaneseFile& j : {JapaneseFile{jp_voices, L"sound/voice/", L"voice_jp", L"voiceidx.bin"},
+                                JapaneseFile{jp_voices, L"sound/voice/", L"voice_jp", L"voice.bin"},
+                                JapaneseFile{jp_shouts, L"sound/se/", L"se_jp", L"seidx.bin"},
+                                JapaneseFile{jp_shouts, L"sound/se/", L"se_jp", L"se.bin"}}) {
+    if (!j.use) continue;
+    const auto found = by_name.find(std::wstring(j.dir) + j.name);
+    const std::filesystem::path path = root / L"sound" / j.jp_dir / j.name;
     const auto size = std::filesystem::file_size(path, ec);
     if (found == by_name.end() || ec || size == 0 || size > 0x40000000) {
       LOG("mods: Japanese voice file %ls unusable - ignored", path.c_str());
       continue;
     }
     g_overrides.push_back({found->second, 0, static_cast<uint32_t>(size), path});
-    LOG("mods: sound/voice/%ls <- %ls (Japanese voices)", name, path.c_str());
+    LOG("mods: %ls%ls <- %ls (Japanese voices)", j.dir, j.name, path.c_str());
   }
 }
 
@@ -183,6 +200,14 @@ void PatchTable(HANDLE bin) {
     e.chunk_table = 0;
     o.index = kTailPlaced;
     placed.push_back(std::move(o));
+  }
+  // [Debug] append_start_mb: put everything that goes past the BIN end at this position (in MB) or later, to
+  // test reads above 2 GB without 400 MB of mods. 0 = right after the BIN.
+  const uint64_t start_mb =
+      GetPrivateProfileIntW(L"Debug", L"append_start_mb", 0, (config::GameDir() + L"dw6overhaul.ini").c_str());
+  if (start_mb != 0 && start_mb < 4096 && (start_mb << 20) > cursor) {
+    cursor = start_mb << 20;
+    LOG("mods: [Debug] append_start_mb: files past the BIN end start at %08X", static_cast<unsigned>(cursor));
   }
   for (auto& o : g_overrides) {
     if (o.index == kTailPlaced) continue;  // moved into `placed` above
@@ -220,7 +245,8 @@ void PatchTable(HANDLE bin) {
   g_overrides = std::move(placed);
   g_virtual_end = cursor;
   g_patched = true;
-  LOG("mods: %zu LINKDATA override(s) active", g_overrides.size());
+  LOG("mods: %zu LINKDATA override(s) active, %llu MB of address space left", g_overrides.size(),
+      cursor < kVirtualLimit ? (kVirtualLimit - cursor) >> 20 : 0ull);
 }
 
 bool IsBinHandle(HANDLE h) {

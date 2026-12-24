@@ -3,6 +3,9 @@
     python -I tools/ui/officer_names.py build     -> extracted/port/ui/name_e.lzp
                                                      extracted/port/textures/<crc>_dxt5_1024x512.dds (2048x1024 inside)
                                                      extracted/port/ui/preview/officer_names_{1x,2x}.png
+    python -I tools/ui/officer_names.py guest <name_e.lzp> <textures folder> <out mods folder>
+                                                  -> Meng Huo's name in cell 41, Yi Ji's moved to cell 331
+                                                     (officer slot 42, docs/re/character_import.md 11)
 Install: name_e.lzp as <game>\\mods\\ui\\name_e.lzp, the DDS into <game>\\mods\\textures\\ (next to the stock-key
 upscale 07895702_dxt5_1024x512.dds, which other packs never match once texture 4 changes).
 
@@ -159,8 +162,61 @@ def build():
     print('wrote %s' % os.path.relpath(ddst, ROOT))
 
 
+def guest(src, textures, out):
+    """Cell 41 (Yi Ji) moves to the blank cell 331 and becomes "Meng Huo"; both textures get new CRCs, so
+    their installed 2x upscales are written again under the new names. Without `src` the stock file is used."""
+    if not os.path.exists(src):
+        src = STOCK
+    g1t = bytearray(bb.read_g1t(src))
+    at = {t: bb.tex_offset(bytes(g1t), t) for t in (0, TEX)}
+    data = {t: bytearray(g1t[o:o + W * H]) for t, o in at.items()}
+    old = {t: zlib.crc32(bytes(d)) for t, d in data.items()}
+
+    def swap(first, last, s):
+        """first = texture 0, last = texture 4"""
+        x0, y0, w, h = cell(41, s)
+        x1, y1, _, _ = cell(331, s)
+        blocks = get_blocks(first, W * s, x0, y0, w, h)
+        if any(p[3] for p in tuples(g1t_dump.decode('dxt5', w, h, get_blocks(last, W * s, x1, y1, w, h)))):
+            raise SystemExit('cell 331 is not blank')
+        st, top, prm, _ = painter(last, W * s, s)
+        put_blocks(last, W * s, x1, y1, w, h, blocks)
+        put_blocks(first, W * s, x0, y0, w, h, bb.dxt5_region(w, h, paint(st, top, prm, 'Meng Huo'), w, h))
+        near = [tuples(g1t_dump.decode('dxt5', w, h, get_blocks(d, W * s, *cell(n, s))))
+                for d, n in ((first, 40), (first, 41), (first, 42), (last, 325), (last, 331))]
+        preview(os.path.join(OUT, 'ui', 'preview', 'guest_names_%dx.png' % s), w, h, [near[:3], near[3:]])
+
+    swap(data[0], data[TEX], 1)
+    for t, o in at.items():
+        g1t[o:o + W * H] = data[t]
+    dst = os.path.join(out, 'ui', 'name_e.lzp')
+    os.makedirs(os.path.dirname(dst), exist_ok=True)
+    open(dst, 'wb').write(bb.lzp_wrap(bytes(g1t)))
+    print('wrote', dst)
+
+    dds = {}
+    for t in at:
+        path = os.path.join(textures, '%08x_dxt5_%dx%d.dds' % (old[t], W, H))
+        if not os.path.exists(path):
+            print('no upscale %s: both textures draw at 1024x512' % path)
+            return
+        d = bytearray(open(path, 'rb').read())
+        if (struct.unpack_from('<2I', d, 12), bytes(d[84:88]), len(d)) != ((2 * H, 2 * W), b'DXT5', 128 + 4 * W * H):
+            raise SystemExit('unexpected upscale %s' % path)
+        dds[t] = (d[:128], bytearray(d[128:]))
+    swap(dds[0][1], dds[TEX][1], 2)
+    os.makedirs(os.path.join(out, 'textures'), exist_ok=True)
+    for t, (head, body) in dds.items():
+        name = '%08x_dxt5_%dx%d.dds' % (zlib.crc32(bytes(data[t])), W, H)
+        open(os.path.join(out, 'textures', name), 'wb').write(head + body)
+        print('wrote', name, 'for', '%08x' % old[t])
+
+
 if __name__ == '__main__':
     sys.stdout.reconfigure(encoding='utf-8')
+    if sys.argv[1:2] == ['guest'] and len(sys.argv) == 5:
+        guest(*sys.argv[2:])
+        raise SystemExit
     if sys.argv[1:2] != ['build']:
         raise SystemExit(__doc__)
     build()

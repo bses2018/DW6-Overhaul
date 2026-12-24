@@ -183,7 +183,30 @@ The card's effect list is the 10 bits of record +0xC. Bit k is drawn as label ce
 
 The ten bits are, in order: **Air Wave, Mystic Seal, True Musou, Leech, Concentration, Balance, Berserk, Renbu Spirit, Arrow Sight, Flash**. They belong to each weapon the player picks up, not to the weapon id or the model. No asset is needed.
 
-**Battle side not traced.** `FUN_004feee0` copies record **+8** (not +0xC) into the battle actor (`actor[0x52]`). No battle-side reader of +0xC was found: neither the `slot*0x10 + 0x14` nor the `(slot+1)*0x10 + 4` spelling appears. Nothing found keys an effect on model id or joints, but which record field drives the effects in battle is open. In-game test: give one of the six a weapon with Air Wave or Flash and check that it behaves as on a stock officer.
+**Battle side (traced 2026-12-24).** `FUN_0060df20` builds the unit's 80-bit ability list (battle record +0x7C): learned skills, the equipped weapon's ten bits as ids 0x39-0x42, the horse's eleven bits as ids 0x43-0x4D. Combat code asks for an id through vtable +0xAC. Section 4.1b has what each one does.
+
+### 4.1b What the ten attributes and the attack number do [read from the code, not measured in game]
+
+**Base damage** (0x4DAB61-0x4DAB9F): `attack^2 * move power / defence^2`. Attack = officer's attack stat * weapon attack / 100 (`FUN_00431360`), so weapon attack counts squared: 120 against 100 is x1.44. The multipliers below stack by multiplication (`FUN_004db1e0`).
+
+**Weapon attack** = byte table 0x716F78 (60 / 64 / 56 for the three weapons; WeaponData byte 3 with 60/70/50 is a stale copy nothing reads) + the record's bonus, cut to 100 in three readers: `FUN_00570580` (card), `FUN_00431360`, `FUN_0052d390`. `FUN_00431360` also cuts the product at 1000. A 120 weapon therefore needs both cuts raised; with only the first raised, an officer with 1000 attack gains nothing.
+
+| Id | Attribute | Effect |
+|---|---|---|
+| 0x39 | Air Wave | Sends a wave (bullet type 0x51) during attack actions, once per action. Its power was not read. |
+| 0x3A | Mystic Seal | Raises elements: a frozen target takes x1.4 instead of x1.2; damage over time from the other two elements x1.5. |
+| 0x3B | True Musou | Musou is always the true one; normally only with life below 101. |
+| 0x3C | Leech | Hits of 50 damage or more on officers (unit byte +0xA below 0x2F) heal 25% of the damage, at most 5 per hit. |
+| 0x3D | Concentration | Musou damage x1.5, gauge spent x2 (`FUN_004e19f0`). |
+| 0x3E | Balance | +6 on the starting value of a weapon deadlock (40-45, -8 to +4 by difficulty). |
+| 0x3F | Berserk | Damage dealt x1.5, damage taken x1.5. |
+| 0x40 | Renbu Spirit | The chain counter holds 10 s instead of 5 s; the gauge starts to drain after 20 s: 40 s with it (60 units = 1 s). |
+| 0x41 | Arrow Sight | Deflects arrows while attacking. |
+| 0x42 | Flash | 10% chance per hit, 20% when the target's life is below 101, that the damage equals the target's maximum life. On officers it is a bonus instead, see below (0x4DB0D0 leaves out unit bytes up to 0x2E and 0x43-0x47). |
+
+On officers (unit byte up to 0x2E) a second roll in `FUN_004db150`, same chances, adds 0.2 x the target's maximum life to the hit (called from `FUN_004db6f0`, after all the multipliers).
+
+**Officer stats** (`FUN_0060de10`): base + 12 per level after the first (+588 at level 50) + skill tree nodes, each cut at 1000. With the whole tree at level 50, only Lu Bu has 1000 in all four. Attack for the others runs from 921 to 999, so raising all to 1000 is worth up to about 18% damage.
 
 ### 4.2 Fire, ice and lightning [med]
 

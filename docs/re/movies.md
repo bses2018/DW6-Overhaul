@@ -1,4 +1,4 @@
-# Movies: playback path and live FSR 1 upscaling
+# Movies: playback path, live FSR 1 upscaling and MP4 movies
 
 Static RE of DW6_WIN.exe (PC, PE timestamp 0x48B40000), 2026-12-19. Nothing here was checked in game yet. Tags: [proven] read from the disassembly; [inferred] the likely reading, not traced to the end.
 
@@ -94,3 +94,76 @@ The E8 call at 0x006231C1 is redirected to `Hook_Quad`, a `__fastcall` with the 
   - Encoding the PS2 movies at their native 640×336 (letterboxed to 640×360) would make files about 4× smaller and encodes much faster. FSR 1 would do the whole upscale live from the real source pixels.
   - The PC and 360 movies stay 1280×720.
 - Anime4K or another learned/CNN upscaler could be added later as `movie_filter = 2` at the same hook. The hook gives the shader the frame, its uv mapping and the destination.
+
+## 6. MP4 movies (src/video, 2026-12-23)
+
+`mods\movie\movieNNN.mp4` replaces `movie\movieNNN.wmv` and is played by our own Media Foundation player. If both an .mp4 and a .wmv are there, the .mp4 wins. **Not run in the game yet**: the results below come from `tests/movie_player_test.cpp`, which drives the same code with the game's calls.
+
+### 6.1 How it hooks in
+
+There is no new patch site. The call at 0x0062329B (byte-checked, §1) goes to `Hook_OpenMovie` (movies.cpp). For an .mp4 that opens, it fills the player object as `FUN_00622a30` would and returns S_OK, so the stock routine does not run. The caller keeps its state in ebx, esi and edi only, so a plain `__stdcall` function fits. [proven]
+
+The game touches the player only in these places, and one COM-shaped object of ours (`movie_shell.cpp`) serves all of them. [proven, from every reader of `DAT_0075c63c`]
+
+| Player | Used by | Calls |
+|---|---|---|
+| +0x04 graph | `FUN_00622f60`, `FUN_0060f730` | QueryInterface(IBasicAudio) → put_Volume (+0x1c), in 1/100 dB |
+| +0x08 IMediaControl | `FUN_005b24c0`, `FUN_0060f730`; `FUN_0060faf0` (skip, after the fade), `FUN_00622900` | Run (+0x1c); Stop (+0x24) |
+| +0x0c IMediaSeeking | `FUN_00622eb0` | GetCurrentPosition (+0x30), 100 ns units (0x7247b8 = 1e7); times the subtitles in `FUN_0060f5c0` with player +0x1c (59.94) |
+| +0x10 IMediaEvent | `FUN_00622e20`, every frame | GetEvent (+0x20, timeout 0): EC_COMPLETE (1) ends the movie; FreeEventParams (+0x30) |
+| +0x14 | `FUN_00622900` | Release only |
+| +0x18 renderer | `FUN_006230e0`, `FUN_00623320` | fields +0x160 (texture object), +0x164/+0x168 (size), +0x170 (lock; null means no lock) |
+
+- The texture object is a stand-in for `ksg2::CDX9Texture`, with the bytes its constructor `FUN_00629b90` sets (0x11 at +0x10 and +0x12). The bilinear path therefore filters as it does for a WMV.
+- `Hook_Quad` (§3) calls `PrepareQuad` first. That uploads the due frame and converts it into the movie texture. Then the 16:9 fit, FSR 1 or the stock quad run as for a WMV.
+- A device Reset: `movie_filter::OnBeforeReset` releases the movie's textures. The next event poll creates them again. d3d9_hooks.cpp is unchanged.
+- The movie volume is what the game sends. That is always 0 dB: the 0xf and 0x10 levels both map to 0 in `FUN_00622f60`.
+- `MovieOrNone` in ps2content.cpp accepts an .mp4 for the ids 193-255 too.
+
+### 6.2 The player (movie_player.cpp)
+
+- **Decode thread:** `IMFSourceReader`, H.264 / HEVC (or whatever Windows has a decoder for) to NV12, HEVC Main 10 to P010. It holds 1 s of sound and 4 frames (3 above 1080p). It drops frames that are over, so it follows the clock when nothing draws.
+- **Audio thread:** shared-mode WASAPI on the default device in the default session, so the volume mixer shows it as the game. Windows converts rate and channels. If the device goes away, it opens the new default one, else the movie goes on silently.
+- **Clock:** the audio device's position (`IAudioClock`), smoothed over the performance counter. Without sound, the performance counter alone.
+- **Colour:** BT.601 / 709 / 2020 and limited / full range from the file's tags. Untagged files are BT.709 above 576 lines, else BT.601. PQ and HLG (HDR) files are refused.
+- **Edit lists** (`mp4_edits.h`): Media Foundation ignores them. Without them the picture is 33-67 ms late (B-frames) and the sound 21 ms late (AAC delay), so we read them from the file. A file cut without re-encoding (`-c copy`) starts at the cut too, but opens slower: the pictures before it must be decoded (1.2 s for 54 pictures in 4K).
+- **Aspect:** as with a WMV, the frame fills the 16:9 area. Letterbox other shapes in the file.
+- **Media Foundation is loaded at run time.** On Windows N without the Media Feature Pack the WMV plays.
+- **Failure before the start** (missing codec, bad file, no address space, no textures): the open waits for the first decoded frame, so the WMV plays instead and the log says why. **Failure in the middle** (a damaged file): the movie ends there, as if skipped. Going back to the WMV half-way is not attempted.
+
+### 6.3 Why Media Foundation, and which decoder
+
+- **FFmpeg (as SM5MOD does)** would play HEVC everywhere. It would also mean another unsigned DLL of several MB in a release that already gets antivirus false positives, plus LGPL duties. Media Foundation needs no file: H.264 and AAC are in every Windows 10/11, and HEVC comes with Microsoft's extension.
+- **Address space is the limit, not speed.** 32-bit test process, Ryzen 7 7800X3D, RTX 4090, real movie content at 30 fps:
+
+| Decoder | 4K H.264 | 4K HEVC | 1080p H.264 | Main cost |
+|---|---|---|---|---|
+| software | 120 fps, +870 MB | 120 fps, +690 MB | 440 fps, +310 MB | H.264 keeps frames per processor (4 processors: +420 MB, 60 fps at 4K) |
+| hardware (D3D11, copied back) | 133 fps, +340 MB | 121 fps, +250 MB | 200 fps, +160 MB | plus about 200 MB for the first D3D11 device in the process (10 MB when the HDR add-on has one) |
+| software, `MF_LOW_LATENCY` | 35 fps, +245 MB | 70 fps, +530 MB | 117 fps, +142 MB | one thread |
+
+- **Choice:** in that order, the first one that leaves 400 MB free (`DecoderMegabytes`). Low latency only up to 1080p60. When none fits, the WMV plays. Software comes first because a second D3D11 device passes through ReShade and the HDR add-on.
+- **4K budget:** about 1,000 MB (our frames and the upload textures included; a 40 s movie peaked at 1,017) plus the 400 MB reserve for software H.264, about 590 (390 with the HDR add-on) plus 400 for hardware. This needs the Large Address Aware exe.
+- **Our own part at 4K:** three frames (37 MB; 75 MB in 10-bit), and about 0.4 ms per new frame on the game's thread to upload them. The conversion runs on the GPU.
+
+### 6.4 Tested outside the game
+
+`cmake --build build/x86 --config Release --target movie_player_test`; its header lists the options. ffmpeg-made clips:
+
+- **Colour:** SMPTE bars tagged BT.601 and BT.709 come out within 1/255 of ffmpeg's own conversion. The same picture as H.264 and HEVC, 8 and 10 bit, limited and full range, tagged and untagged: no colour bias (average error below 0.6/255 per channel against the source). The bottom rows of 1080p files (1088 coded lines) are right.
+- **Sync:** white flashes and tones at the same times in the file are at most 7 ms apart on the player's clock.
+- **Timing:** the whole 40 s movie254 at 4K: 1,208 of 1,208 frames shown, no sound gap, clock within 14 ms of real time. 300 of 300 frames at 720p60. With the PC's processor and GPU both near 100 % from other work, frames were dropped but the clock stayed within 20 ms of real time.
+- **States:** skip at once and later, 2 s without drawing, a device Reset in the middle, 12 opens in a row (address space flat), little address space (each decoder choice and the refusal), garbage, truncated and HDR files, spaces and `#%é` in the path.
+
+### 6.5 Verification in the game
+
+- **Startup:** `movie: mods\movie overrides enabled (.mp4, .wmv)`.
+- **Each MP4:** `movie: playing ...mp4: H264 3840x2160 29.970 fps 8-bit, BT.709 limited range, software decoding, sound 2 ch 48000 Hz, 40.31 s`, and at the end `movie: ... closed at 40.3 of 40.3 s: 1208 frames shown, 0 dropped, 0 sound gaps`.
+- **A refused MP4:** `movie: cannot play ... (reason), using the WMV`.
+- **To check by eye and ear:** the picture is upright and fills the 16:9 area; FSR 1 and Bilinear both work live; the subtitles are in time; skipping, Alt+Tab, a resolution change; the picture with the HDR add-on on.
+
+### 6.6 Making MP4 files
+
+- `tools/ps2/convert_movies.py --mp4` and `tools/ps2/upscale_movie.sh` with an .mp4 output name (`HEIGHT=1440` or `2160` for more than 1080 lines). Both need an ffmpeg with libx264; the release bundles an LGPL build without it.
+- Any other file: H.264 High 4:2:0 8-bit (or HEVC Main / Main 10), AAC, up to 4096x2304, 16:9 with black bars in the picture where needed, SDR. For example `ffmpeg -i in -c:v libx264 -preset slow -crf 14 -pix_fmt yuv420p -c:a aac -b:a 256k -movflags +faststart movieNNN.mp4`.
+- The Xbox 360 movies are original 720p WMV files. Do not re-encode them.

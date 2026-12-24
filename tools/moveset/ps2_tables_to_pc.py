@@ -29,6 +29,12 @@ from dw6tables import (ATK_BASE, FLEX_FAMILIES, N_ACT, N_ATK, NAMES, REC, ROOT, 
 OUT_DIR = os.path.join(ROOT, 'extracted', 'port', 'moveset')
 
 WEIGHT_IDS = (0x0A, 0x0B, 0x0C)   # PS2 0x0A -> PC 0x0A/0x0B/0x0C, per character
+# +0x04 bit 14 fades weapon object 0 out (FUN_004e3d80, FUN_00507e50). On the PC's own Yue Ying object 0 is the
+# loose arrow; on the PS2 it is the crossbow. These records come from the PC file (and set A has nothing but the
+# flag in the victory/defeat poses 0x3C-0x3F, which the player's set B clears), so her weapon vanished there.
+# Empires clears the flag in exactly these records and keeps it in the others (checked 2026-12-23).
+HIDE_WEAPON_0 = 0x4000
+YY_SHOW_WEAPON = (0x34, 0x35, 0x36, 0x37, 0x3C, 0x3D, 0x3E, 0x3F)
 W = 0xFFFE                        # placeholder for "this character's weight-class cue id"
 EVENT_MAX = 0x13                  # sec1 +0x2F event type is live if < 0x13 (FUN_0050fdf0)
 CUE_MAX = 0xF4                    # FUN_00574be0 returns at once for a cue id > 0xF4
@@ -286,13 +292,15 @@ def convert(k, model, opt=None, log=None):
     cols_k = columns(ps2)
     out0 = []
     for r in range(N_ACT):
-        m = ps2.M0[r]
+        m = ps2.B0[r] if k == 40 and r in range(0x3C, 0x40) else ps2.M0[r]     # see YY_SHOW_WEAPON
         if empty(m):
             n = model.nclr[r]
             if n and len(model.restore[r]) * 2 >= n:
                 if opt.clone is not None and not empty(opt.clone[r]):
                     # the PC's own record for this character's model (generic slots)
                     rec = opt.clone[r]
+                    if k == 40 and r in YY_SHOW_WEAPON:
+                        rec = rec[:4] + struct.pack('<I', u32(rec, 4) & ~HIDE_WEAPON_0) + rec[8:]
                     log.append(('restored_clone', r))
                 else:
                     rec = model.restore_record(r, cols_k)

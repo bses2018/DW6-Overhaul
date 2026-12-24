@@ -19,6 +19,19 @@
 // BASE-GUARD  0x4293E5  FUN_004293B0 (camp owners): a camp whose type is >= 7 (the table at 0x74F380 has 7
 //                       entries) or whose area row is >= 128 is treated as undefined (owner 3), as stock
 //                       already does for -1. Logged when it fires.
+// SPAWN-ROW   0x522DF1  FUN_00522D20 (a base spawning one unit): `n = [ebp+0xF0]` is the cell count of the base's
+//                       spawn row, and the code then reads cell list[n - 1] unconditionally (the `n - 1 < n` test
+//                       at 0x522DFA always passes, so the "use 0" branch is dead). A row with no cells reads
+//                       list[-1]: a garbage cell index into the 0x268-byte cell table, or a fault when the list is
+//                       empty. Now n <= 0 leaves through the function's own epilogue (0x52304D, where its other
+//                       give-up paths go; same stack depth) and nothing spawns. Logged when it fires. SM5MOD also
+//                       skips n == 1; that row is valid (list[0]) and stays stock here.
+// BATTLEHEAP  0x582B7B  FUN_00582B70 (battle setup, from 0x406877) carves the battle pool from the game arena:
+//                       0xBF6870 bytes (11.96 MB, a 0x20 header + 0xBF6850 for the free-list heap at
+//                       ctx+0x976C, FUN_0067E650). SM5MOD doubles it to 24 MB against pool exhaustion in busy
+//                       fights. The arena has ~130 MB free in battle (the pacing log line below), so the extra
+//                       12 MB fits; the stock exe uses both sizes nowhere else. The free-bytes check before the
+//                       carve (0x582B80) reads the same register, so a too-small arena still fails softly.
 // GRID-CLAMP  six world -> cell converters (1000-, 250- and 4000-unit cells): a negative, NaN or > 95999
 //                       coordinate became a cell index in the millions. Clamped to 0..95999 (the map is 96x96
 //                       cells of 1000). In-range results are identical: stock truncates too (x87 RC=11 +
@@ -30,6 +43,7 @@
 
 #include "core/hooks.h"
 #include "core/log.h"
+#include "core/pacing.h"
 #include "game/game.h"
 
 namespace dw6::game {
@@ -38,6 +52,8 @@ namespace {
 constexpr int kMaxCoord = 95999;
 volatile LONG g_grid_hits = 0;
 volatile LONG g_base_hits = 0;
+volatile LONG g_spawn_hits = 0;
+const uintptr_t kSpawnEpilogue = 0x52304D;
 
 // cdecl: the raw coordinate (cvttss2si result) and the game's return address. Returns the clamped value.
 int __cdecl GridClampLog(int raw, uint32_t caller) {
@@ -298,6 +314,31 @@ __declspec(naked) void BaseGuard() {
   }
 }
 
+// cdecl, from SpawnRowGuard's cold path: the base record (FUN_00522D20's ebp).
+void __cdecl SpawnRowLog(const uint8_t* base) {
+  const LONG n = InterlockedIncrement(&g_spawn_hits);
+  if (n <= 16 || (n & (n - 1)) == 0)
+    LOG("engine fixes: a base spawn row has %d cells (base record %p, +0x40 = %d), nothing spawned [%ld so far]",
+        *reinterpret_cast<const int*>(base + 0xF0), base, *reinterpret_cast<const int*>(base + 0x40), n);
+}
+
+// Replaces `mov eax,[ebp+0xF0]` (6 bytes) at 0x522DF1. eax, ecx, edx and the XMM registers are free at the
+// early exit: the function returns from the epilogue (the callers ignore eax, as on its other exits).
+__declspec(naked) void SpawnRowGuard() {
+  __asm {
+    mov eax, dword ptr [ebp+0xF0]
+    test eax, eax
+    jle empty
+    ret
+  empty:
+    add esp, 4  // our return address
+    push ebp
+    call SpawnRowLog
+    add esp, 4
+    jmp dword ptr [kSpawnEpilogue]
+  }
+}
+
 // Replaces `mov byte [esi+edi+0x28018],1` at 0x4902BB (no flag reader before 0x4902E1's cmp).
 __declspec(naked) void StageByte() {
   __asm {
@@ -307,6 +348,31 @@ __declspec(naked) void StageByte() {
   skip:
     ret
   }
+}
+
+// ---- game arena read (docs/re/sm5mod_review.md row 7; diagnostic only) ----
+// FUN_00403120 returns the arena singleton 0x774FB8 (its pointer is kept at 0x75C3F0 once made); +0x10 is its
+// free bytes. Battle setup (FUN_00582B70, from 0x406877) carves the BattleHeap from it (0xBF6870 bytes stock) and fails
+// softly when it does not fit. SM5MOD doubles that pool; this line shows whether the arena has the room.
+constexpr uintptr_t kArenaPtr = 0x75C3F0;
+constexpr uint32_t kBattleHeapStock = 0xBF6870;
+constexpr uint32_t kBattleHeapBig = 0x01800020;  // 24 MB pool + the 0x20 header
+uint32_t g_battle_heap_bytes = kBattleHeapStock;
+uint32_t g_arena_min_free = 0xFFFFFFFF;
+
+void ReportArena(double) {
+  uint32_t free_bytes = 0;
+  __try {
+    const auto arena = *reinterpret_cast<const uint8_t* const volatile*>(kArenaPtr);
+    if (!arena) return;
+    free_bytes = *reinterpret_cast<const volatile uint32_t*>(arena + 0x10);
+  } __except (EXCEPTION_EXECUTE_HANDLER) {
+    return;
+  }
+  if (free_bytes < g_arena_min_free) g_arena_min_free = free_bytes;
+  LOG("pacing:   game arena: %.2f MB free now, %.2f MB at the least this session (BattleHeap %.2f MB, "
+      "included while in battle)",
+      free_bytes / 1048576.0, g_arena_min_free / 1048576.0, g_battle_heap_bytes / 1048576.0);
 }
 
 bool At(uintptr_t va, const char* bytes, size_t n) {
@@ -354,6 +420,20 @@ void InstallEngineFixes() {
     const bool ok = At(0x4293E5, "\x8B\x01\x83\xF8\xFF", 5) && Rel32(0x4293E5, 0xE8, reinterpret_cast<void*>(&BaseGuard), 5);
     note(ok, "camp guard");
   }
+  // SPAWN-ROW
+  {
+    const bool ok = At(0x522DF1, "\x8B\x85\xF0\x00\x00\x00", 6) &&
+                    Rel32(0x522DF1, 0xE8, reinterpret_cast<void*>(&SpawnRowGuard), 6);
+    note(ok, "empty spawn row guard");
+  }
+  // BATTLEHEAP: the two immediates (alloc size, then the pool size given to the heap init).
+  {
+    const bool ok = At(0x582B7B, "\xBE\x70\x68\xBF\x00", 5) && At(0x582BC4, "\x68\x50\x68\xBF\x00", 5) &&
+                    hooks::WriteValue<uint32_t>(0x582B7C, kBattleHeapBig) &&
+                    hooks::WriteValue<uint32_t>(0x582BC5, kBattleHeapBig - 0x20);
+    if (ok) g_battle_heap_bytes = kBattleHeapBig;
+    note(ok, "battle pool 24 MB");
+  }
   // GRID-CLAMP: whole-function replacements (jmp at the entry), prologue checked.
   {
     struct G {
@@ -374,6 +454,7 @@ void InstallEngineFixes() {
     note(n == 6, n == 6 ? "grid clamps" : "grid clamps (some sites differ)");
   }
   LOG("engine fixes: %s%s%s", done, *skipped ? "; NOT applied (bytes differ): " : "", skipped);
+  pacing::AddExtraReport(&ReportArena);
 }
 
 }  // namespace dw6::game

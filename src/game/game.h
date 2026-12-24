@@ -60,7 +60,7 @@ int RegisterVirtualFile(const std::wstring& path);
 bool VirtualFileRange(int id, uint32_t* offset, uint32_t* size);
 // True once the BIN was opened and virtual files were placed (or refused for lack of space).
 bool VirtualFilesPlaced();
-// Play <game>\mods\movie\movieNNN.wmv in place of movie\movieNNN.wmv (movies.cpp).
+// Play <game>\mods\movie\movieNNN.mp4 or .wmv in place of movie\movieNNN.wmv (movies.cpp).
 void InstallMovieOverrides();
 // Shadow map size and other quality ceilings (quality.cpp).
 void InstallQualityPatches();
@@ -99,6 +99,9 @@ void InstallVoiceBank();
 // [Audio] voice_language=1 and a valid mods\sound\voice_jp\ bank: serve it in place of
 // sound/voice/voiceidx.bin + voice.bin. Decided once, at the first call (voice_bank.cpp).
 bool UseJapaneseVoices();
+// The same setting and a valid mods\sound\se_jp\ bank: serve it in place of sound/se/seidx.bin + se.bin,
+// the battle shouts and grunts. Independent of the dialogue bank (voice_bank.cpp).
+bool UseJapaneseSoundBank();
 // Debug: hardware write watch on the battle unit list header ([Debug] watch_unit_list=1).
 void InstallUnitListWatch();
 // PS2 maps 23-27 as PC maps 24-28 (ps2maps.cpp, docs/re/map_extension.md).

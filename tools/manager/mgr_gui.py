@@ -18,6 +18,7 @@ if HERE not in sys.path:
 import mgr_components as C   # noqa: E402
 import mgr_inputs as I       # noqa: E402
 import mgr_install as M      # noqa: E402
+import mgr_mods              # noqa: E402
 from version import VERSION  # noqa: E402
 
 try:
@@ -36,9 +37,21 @@ FIELDS = [   # key, label, kind, optional, help
     ('x360', 'Xbox 360 disc (image or extracted folder)', 'iso', True, 'Your Xbox 360 disc, for the HD movies: '
      'the .iso, or a folder with the disc\'s files (default.xex and movie\\).'),
     ('jp', 'Japanese PC release', 'dir', True, 'The installed Japanese PC game folder (Shin Sangoku Musou 5), for '
-     'the Japanese voices.'),
+     'the Japanese voices and battle shouts. Optional if you give the Japanese PS2 disc, but it sounds clearer: '
+     'with both, its clips are '
+     'used for the original game\'s lines.'),
+    ('jp_ps2', 'Japanese PS2 disc (image or extracted folder)', 'iso', True, 'Your Japanese PS2 disc (Shin Sangoku '
+     'Musou 5 Special, either of its two discs), for the Japanese voices. On its own it is enough: every Japanese '
+     'line is converted from it (22 kHz audio, so the PC release sounds clearer). With the Japanese PC release too, '
+     'it adds the PS2-only lines in Japanese when the PS2 voices are installed. Only its voice and sound files are '
+     'read. Keep '
+     'the North American disc in the PS2 disc field.'),
     ('pack', 'Texture pack', 'pack', True, 'The downloaded texture pack: one part (.zip / .7z), or the folder '
      'that holds all the parts.'),
+]
+MOD_FIELDS = [      # the same, on the Mods tab
+    ('empires', 'Empires PS3 disc (image or folder)', 'iso', True, 'Your disc of Dynasty Warriors 6: Empires for the PS3 '
+     '(European disc, BLES-00540): a decrypted .iso, or a folder with the disc\'s files. Only needed for the mods below.'),
 ]
 
 
@@ -72,11 +85,22 @@ def free_gb(path):
         return None
 
 
+def wrap(label, box, column=None, less=0):
+    """Break the lines of `label` at the width of `box`, whatever the window's size: from the left edge of the grid
+    column it is in (column), less `less` pixels."""
+    def fit(_e=None):
+        left = box.grid_bbox(column, 0)[0] if column is not None else 0
+        width = max(200, box.winfo_width() - left - less)
+        if width != int(str(label.cget('wraplength'))):
+            label.configure(wraplength=width)
+    box.bind('<Configure>', fit, add='+')
+
+
 class App:
     def __init__(self, root):
         self.root = root
         self.q = queue.Queue()
-        self.busy = False
+        self.busy = None            # the name of the running job
         self.mgr = None
         self.inputs = None
         self.check_gen = 0
@@ -90,9 +114,13 @@ class App:
         root.geometry('1060x900')
         root.minsize(860, 640)
         s = load_settings()
-        self.vars = {k: tk.StringVar(value=s.get(k, '') or '') for k, *_ in FIELDS}
+        self.vars = {k: tk.StringVar(value=s.get(k, '') or '') for k, *_ in FIELDS + MOD_FIELDS}
         self.comp_vars = {c.id: tk.BooleanVar(value=False) for c in C.COMPONENTS}
         self.user_choice = s.get('components')
+        self.mod_vars = {m.id: tk.BooleanVar(value=False) for m in mgr_mods.MODS}
+        self.option_vars = {k: tk.BooleanVar(value=False) for k in mgr_mods.OPTIONS}
+        self.mods_state, self.mods_on = None, []
+        self.mods_shown = None      # the game folder whose installed mods the ticks were set from
         self._build()
         self.root.after(100, self._poll)
         self.recheck()
@@ -100,10 +128,68 @@ class App:
     # ------------------------------------------------------------------------------------------ layout
     def _build(self):
         r = self.root
-        top = ttk.LabelFrame(r, text='Your game files (only read, never changed)')
+        low = ttk.Frame(r)      # the progress and the log, shared by both tabs
+        low.pack(side='bottom', fill='x')
+        self.tabs = ttk.Notebook(r)
+        self.tabs.pack(fill='both', expand=True, padx=8, pady=(8, 4))
+        page, mods_page = ttk.Frame(self.tabs), ttk.Frame(self.tabs)
+        self.tabs.add(page, text='  Installer  ')
+        self.tabs.add(mods_page, text='  Mods  ')
+        self.status_labels, self.canvases, self.buttons = {}, [], {}
+
+        top = ttk.LabelFrame(page, text='Your game files (only read, never changed)')
         top.pack(fill='x', padx=8, pady=(8, 4))
-        self.status_labels = {}
-        for i, (key, label, kind, optional, hint) in enumerate(FIELDS):
+        self._fields(top, FIELDS)
+        bar = ttk.Frame(page)           # the buttons before the list: in a low window the list shrinks, not they
+        bar.pack(side='bottom', fill='x', padx=8, pady=(4, 8))
+        mid = ttk.LabelFrame(page, text='Components')
+        mid.pack(fill='both', expand=True, padx=8, pady=4)
+        self.comp_frame = self._scrolled(mid)
+        self._mods_tab(mods_page)
+        r.bind_all('<MouseWheel>', self.wheel)
+        self.comp_widgets = {}
+        for i, c in enumerate(C.COMPONENTS):
+            cb = ttk.Checkbutton(self.comp_frame, text=c.title, variable=self.comp_vars[c.id],
+                                 command=lambda cid=c.id: self.toggled(cid))
+            cb.grid(row=3 * i, column=0, sticky='w', padx=4, pady=(6, 0))
+            extra = ', '.join(x for x in (c.size and 'size ' + c.size, c.time) if x)
+            d = tk.Label(self.comp_frame, text=c.desc + (' [%s]' % extra if extra else ''), justify='left',
+                         anchor='w', wraplength=960)
+            d.grid(row=3 * i + 1, column=0, sticky='w', padx=28)
+            wrap(d, self.canvases[0], less=60)
+            row = ttk.Frame(self.comp_frame)
+            row.grid(row=3 * i + 2, column=0, sticky='w', padx=28)
+            why = tk.Label(row, text='', fg=RED, anchor='w', justify='left')
+            why.pack(side='left')
+            if c.id == 'hdr':      # ReShade is not ours to ship: say whether it is there, and link its download
+                ttk.Button(row, text='Get ReShade with full add-on support (reshade.me)',
+                           command=self.open_reshade).pack(side='left', padx=(0, 8))
+                self.reshade_label = tk.Label(row, text='', fg=GREY, anchor='w')
+                self.reshade_label.pack(side='left')
+            self.comp_widgets[c.id] = (cb, d, why)
+
+        for key, text, cmd in (('install', 'Install', self.install), ('uninstall_sel', 'Uninstall ticked', self.uninstall_sel),
+                               ('uninstall_all', 'Uninstall all', self.uninstall_all), ('cancel', 'Cancel', self.cancel)):
+            b = ttk.Button(bar, text=text, command=cmd)
+            b.pack(side='left', padx=2)
+            self.buttons[key] = b
+        self.space = ttk.Label(bar, text='', foreground=GREY)
+        self.space.pack(side='right')
+
+        pf = ttk.Frame(low)
+        pf.pack(fill='x', padx=8)
+        self.prog = ttk.Progressbar(pf, mode='determinate')        # the whole job
+        self.prog.pack(fill='x')
+        self.activity = ttk.Progressbar(pf, mode='indeterminate')  # keeps moving while anything runs
+        self.activity.pack(fill='x', pady=(2, 0))
+        self.prog_text = ttk.Label(pf, text='', anchor='w')
+        self.prog_text.pack(fill='x')
+        self.log = ScrolledText(low, height=6, font=('Consolas', 9), state='disabled')
+        self.log.pack(fill='both', expand=False, padx=8, pady=(4, 8))
+        self.show_buttons()
+
+    def _fields(self, top, fields):
+        for i, (key, label, kind, optional, hint) in enumerate(fields):
             ttk.Label(top, text=label + (' (optional)' if optional else '')).grid(row=2 * i + 1, column=0, sticky='w', padx=6)
             e = ttk.Entry(top, textvariable=self.vars[key], width=70)
             e.grid(row=2 * i + 1, column=1, sticky='ew', padx=4, pady=1)
@@ -116,62 +202,82 @@ class App:
                 ttk.Button(bf, text='Folder...', command=lambda k=key: self.browse(k, 'dir')).pack(side='left')
             lab = tk.Label(top, text=hint, fg=GREY, anchor='w', justify='left', wraplength=760)
             lab.grid(row=2 * i + 2, column=1, columnspan=3, sticky='w', padx=4)
+            wrap(lab, top, 1, 16)
             self.status_labels[key] = lab
         top.columnconfigure(1, weight=1)
 
-        mid = ttk.LabelFrame(r, text='Components')
-        mid.pack(fill='both', expand=True, padx=8, pady=4)
-        canvas = tk.Canvas(mid, highlightthickness=0, height=300)
-        sb = ttk.Scrollbar(mid, orient='vertical', command=canvas.yview)
-        self.comp_frame = ttk.Frame(canvas)
-        self.comp_frame.bind('<Configure>', lambda _e: canvas.configure(scrollregion=canvas.bbox('all')))
-        canvas.create_window((0, 0), window=self.comp_frame, anchor='nw')
+    def _scrolled(self, parent):
+        """A scrolled area that fills `parent`; returns the frame to fill. One per tab, in tab order."""
+        canvas = tk.Canvas(parent, highlightthickness=0, height=300)
+        sb = ttk.Scrollbar(parent, orient='vertical', command=canvas.yview)
+        frame = ttk.Frame(canvas)
+        frame.bind('<Configure>', lambda _e: canvas.configure(scrollregion=canvas.bbox('all')))
+        canvas.create_window((0, 0), window=frame, anchor='nw')
         canvas.configure(yscrollcommand=sb.set)
         canvas.pack(side='left', fill='both', expand=True)
         sb.pack(side='right', fill='y')
-        canvas.bind_all('<MouseWheel>', lambda e: canvas.yview_scroll(int(-e.delta / 120), 'units'))
-        self.comp_widgets = {}
-        for i, c in enumerate(C.COMPONENTS):
-            cb = ttk.Checkbutton(self.comp_frame, text=c.title, variable=self.comp_vars[c.id],
-                                 command=lambda cid=c.id: self.toggled(cid))
-            cb.grid(row=3 * i, column=0, sticky='w', padx=4, pady=(6, 0))
-            extra = ', '.join(x for x in (c.size and 'size ' + c.size, c.time) if x)
-            d = tk.Label(self.comp_frame, text=c.desc + (' [%s]' % extra if extra else ''), justify='left',
-                         anchor='w', wraplength=960)
-            d.grid(row=3 * i + 1, column=0, sticky='w', padx=28)
-            row = ttk.Frame(self.comp_frame)
-            row.grid(row=3 * i + 2, column=0, sticky='w', padx=28)
-            why = tk.Label(row, text='', fg=RED, anchor='w', justify='left')
-            why.pack(side='left')
-            if c.id == 'hdr':      # ReShade is not ours to ship: say whether it is there, and link its download
-                ttk.Button(row, text='Get ReShade with full add-on support (reshade.me)',
-                           command=self.open_reshade).pack(side='left', padx=(0, 8))
-                self.reshade_label = tk.Label(row, text='', fg=GREY, anchor='w')
-                self.reshade_label.pack(side='left')
-            self.comp_widgets[c.id] = (cb, d, why)
+        self.canvases.append(canvas)
+        return frame
 
-        bar = ttk.Frame(r)
-        bar.pack(fill='x', padx=8, pady=4)
-        self.buttons = {}
-        for key, text, cmd in (('install', 'Install', self.install), ('uninstall_sel', 'Uninstall ticked', self.uninstall_sel),
-                               ('uninstall_all', 'Uninstall all', self.uninstall_all), ('cancel', 'Cancel', self.cancel)):
-            b = ttk.Button(bar, text=text, command=cmd)
-            b.pack(side='left', padx=2)
-            self.buttons[key] = b
-        self.buttons['cancel'].state(['disabled'])
-        self.space = ttk.Label(bar, text='', foreground=GREY)
-        self.space.pack(side='right')
+    def wheel(self, e):
+        canvas = self.canvases[self.tabs.index('current')]
+        if canvas.yview() != (0.0, 1.0):        # everything fits: nothing to scroll
+            canvas.yview_scroll(int(-e.delta / 120), 'units')
 
-        pf = ttk.Frame(r)
-        pf.pack(fill='x', padx=8)
-        self.prog = ttk.Progressbar(pf, mode='determinate')        # the whole job
-        self.prog.pack(fill='x')
-        self.activity = ttk.Progressbar(pf, mode='indeterminate')  # keeps moving while anything runs
-        self.activity.pack(fill='x', pady=(2, 0))
-        self.prog_text = ttk.Label(pf, text='', anchor='w')
-        self.prog_text.pack(fill='x')
-        self.log = ScrolledText(r, height=12, font=('Consolas', 9), state='disabled')
-        self.log.pack(fill='both', expand=False, padx=8, pady=(4, 8))
+    def _mods_tab(self, page):
+        intro = tk.Label(page, text='Optional extras, made from your own disc of Dynasty Warriors 6: Empires for the PS3, on top of '
+                 'the PS2 content. Without them the overhaul is complete. "Apply mods" turns the ticked ones on and the '
+                 'others off. What was on once can be turned on again without the disc.',
+                 justify='left', anchor='w', wraplength=980)
+        intro.pack(fill='x', padx=8, pady=(8, 4))
+        wrap(intro, page, less=24)
+        disc = ttk.LabelFrame(page, text='Your Empires disc (only read, never changed)')
+        disc.pack(fill='x', padx=8, pady=4)
+        self._fields(disc, MOD_FIELDS)
+        bar = ttk.Frame(page)
+        bar.pack(side='bottom', fill='x', padx=8, pady=(4, 8))
+        mid = ttk.LabelFrame(page, text='Mods')
+        mid.pack(fill='both', expand=True, padx=8, pady=4)
+        f = self._scrolled(mid)
+        for key, text, cmd in (('mods', 'Apply mods', self.apply_mods), ('mods_cancel', 'Cancel', self.cancel)):
+            self.buttons[key] = ttk.Button(bar, text=text, command=cmd)
+            self.buttons[key].pack(side='left', padx=2)
+        self.mods_note = tk.Label(bar, text='', fg=GREY, justify='left', anchor='w', wraplength=800)
+        self.mods_note.pack(side='left', padx=8)
+        self.mod_widgets, self.option_frames = {}, {}
+        for i, m in enumerate(mgr_mods.MODS):
+            box = ttk.Frame(f)
+            box.grid(row=i, column=0, sticky='w')
+            cb = ttk.Checkbutton(box, text=m.title, variable=self.mod_vars[m.id])
+            cb.grid(row=0, column=0, sticky='w', padx=4, pady=(8, 0))
+            desc = tk.Label(box, text=m.desc, justify='left', anchor='w', wraplength=960)
+            desc.grid(row=1, column=0, sticky='w', padx=28)
+            state = tk.Label(box, text='', fg=GREY, justify='left', anchor='w', wraplength=960)
+            state.grid(row=2, column=0, sticky='w', padx=28)
+            for lab in (desc, state):
+                wrap(lab, self.canvases[1], less=60)
+            self.mod_widgets[m.id] = (cb, state)
+            if not m.options:
+                continue
+            opts = ttk.Frame(box)
+            arrow = ttk.Button(box, text='Options \u25b8', command=lambda mid=m.id: self.show_options(mid))
+            arrow.grid(row=3, column=0, sticky='w', padx=28, pady=2)
+            self.option_frames[m.id] = (arrow, opts)
+            for j, (key, title, text) in enumerate(m.options):
+                ttk.Checkbutton(opts, text=title, variable=self.option_vars[key],
+                                command=lambda k=key: self.option_toggled(k)).grid(row=2 * j, column=0, sticky='w')
+                lab = tk.Label(opts, text=text, justify='left', anchor='w', fg=GREY, wraplength=900)
+                lab.grid(row=2 * j + 1, column=0, sticky='w', padx=24)
+                wrap(lab, self.canvases[1], less=110)
+
+    def show_options(self, mid, on=None):
+        arrow, frame = self.option_frames[mid]
+        on = not frame.winfo_manager() if on is None else on
+        if on:
+            frame.grid(row=4, column=0, sticky='w', padx=48)
+        else:
+            frame.grid_forget()
+        arrow.configure(text='Options \u25be' if on else 'Options \u25b8')
 
     # ------------------------------------------------------------------------------------------ helpers
     def options(self):
@@ -179,7 +285,83 @@ class App:
         ids = [cid for cid, var in self.comp_vars.items() if var.get()]
         # the work and staging folders are internal (dw6overhaul_install\\ in the game folder, deleted after a
         # successful install); the command line can still choose them
-        return M.Options(game=v['game'], ps2=v['ps2'], x360=v['x360'], jp=v['jp'], pack=v['pack'], components=ids)
+        return M.Options(game=v['game'], ps2=v['ps2'], x360=v['x360'], jp=v['jp'], pack=v['pack'], components=ids,
+                         jp_ps2=v['jp_ps2'], empires=v['empires'])      # the installed mods stay as they are
+
+    # ------------------------------------------------------------------------------------------ mods
+    def mods_ready(self):
+        """The ticks stand for the game folder in the field (they are set from it once it is checked)."""
+        return self.mods_shown is not None and self.mods_shown == self.vars['game'].get().strip()
+
+    def mods_info(self, inp):
+        """What the Mods tab shows; read in the worker thread. None without a usable game folder."""
+        if not inp.pc.ok:
+            return None
+        mods = mgr_mods.Mods(M.Manager(inp.options, log=lambda _s: None))
+        why = {m.id: mods.why_not(m, inp.empires, inp.ffmpeg) for m in mgr_mods.MODS}
+        return {'game': inp.options.game, 'on': mods.on(), 'why': why, 'overhaul': mods.no_overhaul(), 'busy': mods.st.d.get('mods_busy') is not None,
+                'built': [m.id for m in mgr_mods.MODS if mods.variants(m.id)],
+                'foreign': [m.id for m in mgr_mods.MODS if mods.foreign(m)],
+                'options': {k: mods.option(k) for k in mgr_mods.OPTIONS}}
+
+    def show_mods(self, info):
+        self.mods_state, self.mods_on = info, info['on'] if info else []
+        if info and self.mods_shown != info['game']:
+            self.mods_shown = info['game']
+            for mid, var in self.mod_vars.items():
+                var.set(mid in info['on'])
+            for key, var in self.option_vars.items():
+                var.set(info['options'][key])
+            for mid in self.option_frames:
+                if any(info['options'][k] for k, _t, _d in mgr_mods.BY_ID[mid].options):
+                    self.show_options(mid, True)
+        for m in mgr_mods.MODS:
+            cb, state = self.mod_widgets[m.id]
+            why = info['overhaul'] or info['why'][m.id] if info else 'choose the game folder first (Installer tab)'
+            can = bool(info) and m.id not in info['foreign']
+            cb.state(['!disabled'] if can else ['disabled'])
+            if info and m.id in info['on']:
+                text, colour = ('Not finished: apply again', AMBER) if info['busy'] else ('Installed', GREEN)
+            elif why:
+                text, colour = why[0].upper() + why[1:] + '.', AMBER if info and not can else GREY
+            else:
+                text = 'Ready to install (%s)' % ('at once, no disc needed' if m.id in info['built'] else m.time)
+                colour = GREEN
+            state.configure(text=text, fg=colour)
+        self.show_buttons()
+
+    def mods_shut(self):
+        """Why "Apply mods" is greyed out, or None. With a mod on it stays usable, to turn that off."""
+        if not self.mods_state:
+            return 'Choose the game folder on the Installer tab first.'
+        if self.mods_state['overhaul'] and not self.mods_on:
+            return self.mods_state['overhaul'][0].upper() + self.mods_state['overhaul'][1:] + ' (Installer tab).'
+        return None
+
+    def option_toggled(self, key):
+        if self.option_vars[key].get():     # an option means wanting him
+            self.mod_vars[mgr_mods.OPTIONS[key].id].set(True)
+
+    def apply_mods(self):
+        if not self.mods_ready():
+            messagebox.showinfo('DW6 Overhaul', 'Choose the game folder first.')
+            return
+        ids = [m.id for m in mgr_mods.MODS if self.mod_vars[m.id].get()]
+        why = {i: self.mods_state['why'][i] for i in ids if self.mods_state['why'][i]}
+        if why:
+            messagebox.showinfo('DW6 Overhaul', '\n\n'.join('%s: %s.' % (mgr_mods.BY_ID[i].title, w) for i, w in why.items()))
+            return
+        names = lambda x: ', '.join(mgr_mods.BY_ID[i].title for i in x) or 'none'
+        if not messagebox.askyesno('DW6 Overhaul', 'Mods that are on afterwards: %s.\nTurned off: %s.\n\nClose the game '
+                                   'first. Go on?' % (names(ids), names([i for i in self.mods_on if i not in ids]))):
+            return
+        self.progress_total = M.Manager(self.options()).mod_step_count(ids) + 1
+        options = {k: var.get() for k, var in self.option_vars.items()}
+
+        def job(m):
+            m.o.mods, m.o.mod_options = ids, options
+            return m.apply_mods(on_line=self.on_build_line)
+        self.run_job('mods', job)
 
     def write(self, line):
         self.log.configure(state='normal')
@@ -225,13 +407,24 @@ class App:
             self.vars[key].set(os.path.normpath(p))
             self.recheck()
 
-    def set_busy(self, busy):
-        self.busy = busy
+    def set_busy(self, name):
+        """name: the job that runs now, or None. No tab can start another one meanwhile."""
+        self.busy = name
+        self.show_buttons()
+
+    def show_buttons(self):
+        shut = self.mods_shut()
         for k, b in self.buttons.items():
-            if k == 'cancel':
-                b.state(['!disabled'] if busy else ['disabled'])
+            if k in ('cancel', 'mods_cancel'):      # each tab cancels its own job
+                on = self.busy and (self.busy == 'mods') == (k == 'mods_cancel')
             else:
-                b.state(['disabled'] if busy else ['!disabled'])
+                on = not self.busy and not (k == 'mods' and shut)
+            b.state(['!disabled'] if on else ['disabled'])
+        if self.busy:
+            text = 'Working: see the progress below.' if self.busy == 'mods' else 'The Installer tab is working: wait until it is done.'
+        else:
+            text = shut or 'On now: %s.' % (', '.join(mgr_mods.BY_ID[i].title for i in self.mods_on) or 'no mods')
+        self.mods_note.configure(text=text, fg=AMBER if shut and not self.busy else GREY)
 
     # ------------------------------------------------------------------------------------------ checks
     def recheck(self):
@@ -241,15 +434,20 @@ class App:
 
         def work():
             inp = M.Inputs(o)
+            inp.options = o
+            try:
+                inp.mods = self.mods_info(inp)
+            except (OSError, ValueError, KeyError):
+                inp.mods = None
             self.q.put(('inputs', gen, inp))
         threading.Thread(target=work, daemon=True).start()
 
     def show_inputs(self, inp):
         self.inputs = inp
-        checks = {'game': inp.pc, 'ps2': inp.ps2, 'x360': inp.x360, 'jp': inp.jp}
-        for key, *_rest in FIELDS:
+        checks = {'game': inp.pc, 'ps2': inp.ps2, 'x360': inp.x360, 'jp': inp.jp, 'jp_ps2': inp.jp_ps2, 'empires': inp.empires}
+        for key, *_rest in FIELDS + MOD_FIELDS:
             lab = self.status_labels[key]
-            hint = [f for f in FIELDS if f[0] == key][0][4]
+            hint = [f for f in FIELDS + MOD_FIELDS if f[0] == key][0][4]
             c = checks.get(key)
             if key == 'pack':
                 if inp.pack:
@@ -280,6 +478,7 @@ class App:
         self._last_have = have
         self.apply_selection(ids, have)
         self.show_reshade()
+        self.show_mods(inp.mods)
         if self.vars['game'].get():
             gb = free_gb(self.vars['game'].get())
             done = M.Manager(self.options()).installed() if inp.pc.ok else set()
@@ -328,12 +527,12 @@ class App:
         if self.busy:
             return
         self.remember()
-        self.set_busy(True)
+        self.set_busy(name)
         o = self.options()
         self.mgr = M.Manager(o, log=lambda s: self.q.put(('log', s)))
         self.mgr.on_progress = lambda phase, done, total: self.q.put(('copy', phase, done, total))
         self.progress_done = 0
-        self.phase = 'build' if name == 'install' else None
+        self.phase = 'build' if name in ('install', 'mods') else None
         self.running, self.copy_frac = {}, 0.0
         self.job_t0 = time.time()
         self.prog.configure(value=0)
@@ -435,18 +634,21 @@ class App:
                     self.copy_frac = done / total if total else 1.0
                     self.prog.configure(value=90.0 + (5.0 if phase == 'pack' else 0.0) + 5.0 * self.copy_frac)
                     self.copy_text = '%s: %d of %d files' % (
-                        'Copying the built files into the game' if phase == 'copy' else 'Installing the texture pack',
+                        {'copy': 'Copying the built files into the game', 'mods': 'Changing the mods'}.get(
+                            phase, 'Installing the texture pack'),
                         done, total)
                 elif msg[0] == 'done':
                     name, rc = msg[1], msg[2]
                     self.activity.stop()
                     self.job_t0 = None
-                    self.set_busy(False)
-                    if name == 'install':
+                    self.set_busy(None)
+                    if rc == 0:
+                        self.mods_shown = None      # set the ticks from what is installed now
+                    if name in ('install', 'mods'):
                         self.prog.configure(value=100 if rc == 0 else self.prog['value'])
                     self.prog_text.configure(text='%s: %s' % (name, 'done' if rc == 0 else 'finished with problems (see the log)'))
                     self.write('==== %s finished (%s) ====' % (name, rc))
-                    if name in ('install', 'uninstall'):
+                    if name in ('install', 'uninstall', 'mods'):
                         self.recheck()
         except queue.Empty:
             pass
@@ -463,7 +665,7 @@ class App:
             s = int(s)
             return '%d:%02d:%02d' % (s // 3600, s % 3600 // 60, s % 60) if s >= 3600 else '%d:%02d' % (s // 60, s % 60)
         total = mmss(time.time() - self.job_t0)
-        if self.phase in ('copy', 'pack'):
+        if self.phase in ('copy', 'pack', 'mods'):
             text = '%s  (%s so far)' % (getattr(self, 'copy_text', 'Copying'), total)
         elif self.phase == 'build' and self.progress_total:
             steps = self.progress_total - 1     # progress_total counts the copy as one more step

@@ -1,6 +1,7 @@
 """Data for the five PS2-only battles (PC battles 25-29, docs/re/battle_ids.md), stdlib + Windows GDI.
 
     python -I tools/ui/battle_banners.py build   [NN ...]   loading banners btlNN_e.lzp (default 25-29)
+    python -I tools/ui/battle_banners.py sides   [NN ...]   winner's name of the PS2 scenarios on stock battles
     python -I tools/ui/battle_banners.py view                common/viewdata.bin with 30 records
     python -I tools/ui/battle_banners.py names               name rows 19-23 of snsel_e.lzp / narration_e.lzp
                                                              (then the previews below)
@@ -13,6 +14,7 @@ Nothing is written under `DW6 PC/` (it is only read, for an installed snsel/narr
 
 Outputs (<out> = extracted/port):
   ui/battle/btlNN_e.lzp            install as <game>\\mods\\ps2\\ui\\battle\\btlNN_e.lzp (ps2battles K-BTLFILE)
+  ui/battle_sides/btlNN_e.lzp      install as <game>\\mods\\ui\\battle\\btlNN_e.lzp (loose copy of a stock banner)
   ui/battle/preview/*.png          every texture as built (decoded from the DXT data) + stock comparisons
   ui/battle/src/ps2_art_KK_512x384.png   the PS2 art before upscaling (KK = PS2 battle 24-28)
   common/viewdata.bin              install as <game>\\mods\\common\\viewdata.bin (B-VIEWBOUND)
@@ -76,7 +78,13 @@ NEW = {25: (24, 'Battle of Jiang Dong', 'Jiang Dong', 24, ["Liu Yong's Forces"])
        29: (28, 'Battle of Jie Ting', 'Jie Ting', 28, ['Wei Forces', 'Shu Forces'])}
 # stock cells reused verbatim: text -> (stock battle, cell); labels from 0x716A60 / 0x716AC8 / 0x74F9F0
 STOCK_CELL = {"Cao Cao's Forces": (2, 0), 'Allied Forces': (1, 0), 'Wu Forces': (14, 0),
-              'Wei Forces': (18, 0), 'Shu Forces': (18, 1), "Liu Bei's Forces": (4, 0)}
+              'Wei Forces': (18, 0), 'Shu Forces': (18, 1), "Liu Bei's Forces": (4, 0), "Sun Ce's Forces": (6, 0)}
+# PS2 scenarios on stock battles: PC battle -> (cell, winner shown, PC scenario). The cell is the scenario's place
+# among the scenarios of its battle; stock fills the unused cells with the first name, so Cao Pi's win at Xu Chang
+# read "Sun Ce's Forces". Names = the Free Mode labels (kNewScn and g_scn_forces in src/game/ps2content.cpp).
+SIDES = {2: (3, "Sun Ce's Forces", 63), 5: (2, "Yuan Shao's Forces", 52), 6: (3, "Cao Pi's Forces", 60),
+         9: (1, "Liu Zhang's Forces", 55), 10: (3, 'Shu Forces', 56), 16: (3, "Cao Pi's Forces", 61),
+         18: (2, "Cao Pi's Forces", 62)}
 EMPTY_G1T = b'GT1G0500' + struct.pack('<5I', 0x1C, 0x1C, 0, 0, 0)
 
 # text styles: stock reference region, reference string, ink predicate, GDI face/weight/italic, shear, bold
@@ -611,6 +619,37 @@ def build_banner(bid, out, src=None, crop_y=CROP_Y):
                   for t in cells)), flush=True)
 
 
+def stock_cell_blocks(battle, cell):
+    data = stock_banner(battle)[1][2][3]
+    return b''.join(data[((28 * cell + r) * 128) * 16:((28 * cell + r) * 128 + 98) * 16] for r in range(28))
+
+
+def build_side(bid, out):
+    """A stock banner with the winner's name of its PS2 scenario in the spare cell; every other byte is stock."""
+    k, text, scn = SIDES[bid]
+    path = os.path.join(PC, 'ui', 'battle', 'btl%02d_e.lzp' % bid)
+    stock = read_g1t(path)
+    if stock_cell_blocks(bid, k) != stock_cell_blocks(bid, 0):
+        raise SystemExit('btl%02d cell %d is not a spare cell' % (bid, k))
+    px = force_cell(text)
+    blocks = stock_cell_blocks(*STOCK_CELL[text]) if px is None else dxt5_region(392, 112, px, 392, 112)
+    g, o = bytearray(stock), tex_offset(stock, 2)
+    for r in range(28):
+        at = o + ((28 * k + r) * 128) * 16
+        g[at:at + 98 * 16] = blocks[r * 98 * 16:(r + 1) * 98 * 16]
+    bdir = os.path.join(out, 'ui', 'battle_sides')
+    os.makedirs(os.path.join(bdir, 'preview'), exist_ok=True)
+    data = lzp_wrap(bytes(g))
+    if g1t_dump.unwrap(data) != g:
+        raise SystemExit('btl%02d does not read back' % bid)
+    open(os.path.join(bdir, 'btl%02d_e.lzp' % bid), 'wb').write(data)
+    cells = g1t_dump.decode('dxt5', 512, 512, split(bytes(g))[1][2][3])
+    pngio.write_png(os.path.join(bdir, 'preview', 'btl%02d.png' % bid), 400, 448,
+                    over_grey(bytes(pngio.crop(512, 512, cells, 0, 0, 400, 448)), 400, 448))
+    print('btl%02d_e.lzp: cell %d = %s (scenario %d, %s), %d bytes' % (
+        bid, k, text, scn, 'stock art' if px is None else 'generated', len(data)), flush=True)
+
+
 def over_grey(px, w, h, g=(70, 70, 70)):
     out = bytearray(w * h * 4)
     for i in range(w * h):
@@ -1110,6 +1149,9 @@ def main():
         for bid in ids:
             build_banner(bid, out, src, crop_y)
         comparison_sheets(out)
+    if cmd in ('sides', 'all'):
+        for bid in [int(a) for a in args[1:]] or sorted(SIDES):
+            build_side(bid, out)
     if cmd in ('view', 'all'):
         build_view(out)
     if cmd in ('names', 'all'):
@@ -1118,7 +1160,7 @@ def main():
         build_previews(out, src)
     if cmd == 'validate':
         validate(full, out)
-    if cmd not in ('build', 'view', 'names', 'previews', 'all', 'validate'):
+    if cmd not in ('build', 'sides', 'view', 'names', 'previews', 'all', 'validate'):
         print(__doc__)
 
 

@@ -98,6 +98,7 @@ bool focus_page = false;  // bring the DW6 tab to the front on the next overlay 
 constexpr float kAf[] = {0, 2, 4, 8, 16};
 constexpr float kHighRefresh[] = {0, 1, 90, 120, 144, 165, 240};  // DW6OV_Settings::high_refresh per list entry
 constexpr float kShadow[] = {1, 2, 4, 8};
+constexpr float kSceneMsaa[] = {0, 2, 4, 8};
 
 void Forward(const char* key, float value) {
   if (overhaul_set != nullptr) overhaul_set(key, value);
@@ -191,6 +192,35 @@ renodx::utils::settings::Settings settings = {
         .on_change_value = [](float, float v) { Forward("fast_loading", v); },
     }),
     MakeSetting({
+        .key = "ov_fast_buffer_locks",
+        .value_type = renodx::utils::settings::SettingValueType::INTEGER,
+        .default_value = 1.f,
+        .can_reset = false,
+        .label = "Fast buffer uploads",
+        .section = "Display",
+        .tooltip = "Smoother frames. Each frame the game refills a few small vertex buffers (batched sprites,\n"
+                   "particles and effects) and waits for the graphics card to finish with them first, up to\n"
+                   "about 4 ms a frame. On: it writes to the part the card is not using and goes on at once.\n"
+                   "Off: as shipped. Applies at once.",
+        .labels = {"Off (stock)", "On"},
+        .is_enabled = [] { return !OverhaulMissing(); },
+        .on_change_value = [](float, float v) { Forward("fast_buffer_locks", v); },
+    }),
+    MakeSetting({
+        .key = "ov_unpin_main_thread",
+        .value_type = renodx::utils::settings::SettingValueType::INTEGER,
+        .default_value = 1.f,
+        .can_reset = false,
+        .label = "Free main thread",
+        .section = "Display",
+        .tooltip = "Fewer random stutters on busy PCs. The game ties its main thread to your first CPU core\n"
+                   "every frame, so when another program or a driver is busy on that core the game waits for\n"
+                   "it. On: Windows may run the game on any core. Off: as shipped. Applies at once.",
+        .labels = {"Off (stock)", "On"},
+        .is_enabled = [] { return !OverhaulMissing(); },
+        .on_change_value = [](float, float v) { Forward("unpin_main_thread", v); },
+    }),
+    MakeSetting({
         .key = "ov_fov_scale",
         .value_type = renodx::utils::settings::SettingValueType::FLOAT,
         .default_value = 1.f,
@@ -273,6 +303,23 @@ renodx::utils::settings::Settings settings = {
         .labels = {"Off", "FXAA", "SMAA"},
         .is_enabled = [] { return !OverhaulMissing(); },
         .on_change_value = [](float, float v) { Forward("post_aa", v); },
+    }),
+    MakeSetting({
+        .key = "ov_scene_msaa",
+        .value_type = renodx::utils::settings::SettingValueType::INTEGER,
+        .default_value = 0.f,
+        .can_reset = false,
+        .label = "MSAA (battle view)",
+        .section = "Image Quality",
+        .tooltip = "True multisampling of the 3D battle view: steadier edges on characters, weapons and buildings,\n"
+                   "with less crawling in motion than FXAA or SMAA. It smooths outlines, not leaves, hair strands\n"
+                   "or shimmer inside textures, so keep Anti-aliasing above on SMAA as well.\n"
+                   "Costs graphics card time and video memory: at 4K with HDR about 0.2 GB for 2x, 0.4 GB for 4x\n"
+                   "and 0.8 GB for 8x; try 4x first. HUD and menus are not touched. Off: as shipped.\n"
+                   "Applies at once.",
+        .labels = {"Off", "2x", "4x", "8x"},
+        .is_enabled = [] { return !OverhaulMissing(); },
+        .on_change_value = [](float, float v) { Forward("scene_msaa", kSceneMsaa[static_cast<int>(v)]); },
     }),
     MakeSetting({
         .key = "ov_renbu_aura",
@@ -552,6 +599,47 @@ renodx::utils::settings::Settings settings = {
         .is_enabled = [] { return !OverhaulMissing(); },
         .on_change_value = [](float, float v) { Forward("renbu_mode", v); },
     }),
+    MakeSetting({
+        .key = "ov_menghuo",
+        .value_type = renodx::utils::settings::SettingValueType::INTEGER,
+        .default_value = 0.f,
+        .can_reset = false,
+        .label = "Meng Huo",
+        .section = "Gameplay",
+        .tooltip = "Meng Huo as a playable officer. Needs his files: install them in the overhaul installer, Mods tab.\n"
+                   "Off: he is gone from the lists, and his progress is kept. Applies the next time the game starts.",
+        .labels = {"Off", "On"},
+        .is_enabled = [] { return !OverhaulMissing(); },
+        .on_change_value = [](float, float v) { Forward("menghuo", v); },
+    }),
+    MakeSetting({
+        .key = "ov_menghuo_level50",
+        .value_type = renodx::utils::settings::SettingValueType::INTEGER,
+        .default_value = 0.f,
+        .can_reset = false,
+        .label = "Meng Huo: start at level 50",
+        .section = "Gameplay",
+        .tooltip = "Meng Huo is level 50 with all 49 skills, which also opens his second outfit.\n"
+                   "What he has earned himself is kept: switch this off and it is back. Experience he gains while this\n"
+                   "is on does not count. Applies the next time the game starts.",
+        .labels = {"Off", "On"},
+        .is_enabled = [] { return !OverhaulMissing(); },
+        .on_change_value = [](float, float v) { Forward("menghuo_level50", v); },
+    }),
+    MakeSetting({
+        .key = "ov_menghuo_unlock_in_battle",
+        .value_type = renodx::utils::settings::SettingValueType::INTEGER,
+        .default_value = 0.f,
+        .can_reset = false,
+        .label = "Meng Huo: unlock him in battle",
+        .section = "Gameplay",
+        .tooltip = "Off: Meng Huo can be chosen right away. On: you unlock him in Musou mode, in the Battle of Han Zhong\n"
+                   "on the Shu side, with the target \"Take West Fort and Northeast Fort in 15 min.\"\n"
+                   "Once you have him he stays unlocked. Applies the next time the game starts.",
+        .labels = {"Off", "On"},
+        .is_enabled = [] { return !OverhaulMissing(); },
+        .on_change_value = [](float, float v) { Forward("menghuo_unlock_in_battle", v); },
+    }),
     // Audio
     MakeSetting({
         .key = "ov_voice_language",
@@ -560,9 +648,10 @@ renodx::utils::settings::Settings settings = {
         .can_reset = false,
         .label = "Voices",
         .section = "Audio",
-        .tooltip = "Language of the battle dialogue and Musou mode narration. Applies the next time the game starts.\n"
-                   "Japanese needs the Japanese voice bank in mods\\sound\\voice_jp\\ (English is used without it).\n"
-                   "Lines that exist only on PS2 stay in English; subtitles stay English.",
+        .tooltip = "Language of the battle dialogue, the Musou mode narration and the battle shouts and grunts.\n"
+                   "Applies the next time the game starts.\n"
+                   "Japanese needs the Japanese voice files in mods\\sound\\voice_jp\\ and mods\\sound\\se_jp\\\n"
+                   "(English is used without them). Subtitles, and sounds your Japanese copy does not have, stay English.",
         .labels = {"English", "Japanese"},
         .is_enabled = [] { return !OverhaulMissing(); },
         .on_change_value = [](float, float v) { Forward("voice_language", v); },
@@ -636,6 +725,17 @@ void PullOverhaulSettings() {
     set("ov_high_refresh", static_cast<float>(idx));
   }
   if (OverhaulHas(o, DW6OV_FIELD_END(fast_loading))) set("ov_fast_loading", static_cast<float>(o->fast_loading));
+  if (OverhaulHas(o, DW6OV_FIELD_END(fast_buffer_locks)))
+    set("ov_fast_buffer_locks", static_cast<float>(o->fast_buffer_locks));
+  if (OverhaulHas(o, DW6OV_FIELD_END(unpin_main_thread)))
+    set("ov_unpin_main_thread", static_cast<float>(o->unpin_main_thread));
+  if (OverhaulHas(o, DW6OV_FIELD_END(menghuo_unlock_in_battle))) {
+    set("ov_menghuo", static_cast<float>(o->menghuo));
+    set("ov_menghuo_level50", static_cast<float>(o->menghuo_level50));
+    set("ov_menghuo_unlock_in_battle", static_cast<float>(o->menghuo_unlock_in_battle));
+  }
+  if (OverhaulHas(o, DW6OV_FIELD_END(scene_msaa)))
+    set("ov_scene_msaa", static_cast<float>(IndexOf(kSceneMsaa, 4, static_cast<float>(o->scene_msaa))));
 }
 
 void RefreshDisplayState(HWND hwnd) {

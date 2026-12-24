@@ -1,5 +1,5 @@
 """Checks of the player's inputs for the DW6 Overhaul manager: PC game folder, PS2 disc, Xbox 360 disc,
-Japanese PC release, ffmpeg, GPU tools and fonts. The PS2 and Xbox 360 discs may be disc images or extracted
+Japanese PC release, Japanese PS2 disc, Empires PS3 disc, ffmpeg, GPU tools and fonts. The PS2 and Xbox 360 discs may be disc images or extracted
 folders of the disc's files. Each check returns a Check (ok, title, details, warnings, info).
 
 Only reads: nothing here writes to the inputs. Standard library only.
@@ -12,7 +12,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 TOOLS = os.path.dirname(HERE)
 REPO = os.path.dirname(TOOLS)
-for _d in ('', 'ps2', 'x360', 'audio', 'linkdata'):
+for _d in ('', 'ps2', 'x360', 'audio', 'linkdata', 'ps3'):
     _p = os.path.join(TOOLS, _d) if _d else TOOLS
     if _p not in sys.path:
         sys.path.insert(0, _p)
@@ -46,6 +46,15 @@ PS2_OTHER_REGION = ('Only the North American disc (SLUS-21774) is supported. The
                     'and possibly other entry numbers and text. No other region has been tried.')
 
 X360_MOVIES = 192
+
+# PS3: Dynasty Warriors 6: Empires. The converters take numbered LINKDATA entries of the European disc.
+EMPIRES_ID = 'BLES00540'
+EMPIRES_IDX_SHA256 = 'a1bfd0077a3fba12a19683de707a345095a229113782c43ab1c37cc2eacca88f'     # its LINKDATA.IDX
+EMPIRES_BODY = 2182                     # Meng Huo's body: a look into LINKDATA.BIN
+PS3_PREFIX = {'BLES': 'Europe', 'BCES': 'Europe', 'BLUS': 'North America', 'BCUS': 'North America', 'BLJM': 'Japan',
+              'BLJS': 'Japan', 'BCJS': 'Japan', 'BLAS': 'Asia', 'BCAS': 'Asia', 'BLKS': 'Korea', 'BCKS': 'Korea',
+              'NPEB': 'Europe, download version', 'NPUB': 'North America, download version',
+              'NPJB': 'Japan, download version'}
 
 
 class Check:
@@ -340,6 +349,85 @@ def check_jp(folder):
     c.warnings += r['warnings']
     c.info['kind'] = r['kind']
     return c.good(r['message']) if r['ok'] else c.fail(r['message'] or 'not usable')
+
+
+# ---------------------------------------------------------------------------------------------- Japanese PS2
+def check_jp_ps2(path):
+    """The Japanese PS2 release, Shin Sangoku Musou 5 Special (either of its two discs, or a folder with its
+    LINKVOI.IDX/.BIN): only its voice archive is read, for the Japanese voices (all of them without the Japanese
+    PC release, else the PS2-only lines), and its sound archive LINKSE.IDX/.BIN for the battle shouts (a folder
+    without it is accepted: the shouts then stay English). It is a separate input from the PS2 disc, which must stay the North
+    American one (check_ps2)."""
+    c = Check('Japanese PS2 disc', path)
+    import jp_extract
+    r = jp_extract.identify_ps2(path)
+    c.warnings += r['warnings']
+    c.info.update(kind=r['kind'], disc=r['disc'])
+    return c.good(r['message']) if r['ok'] else c.fail(r['message'] or 'not usable')
+
+
+# ---------------------------------------------------------------------------------------------- Empires (PS3)
+def sfo_values(d):
+    """{key: text} of a PS3 PARAM.SFO."""
+    if d[:4] != b'\0PSF':
+        return {}
+    keys, data, n = struct.unpack_from('<3I', d, 8)
+    out = {}
+    for i in range(n):
+        k, fmt, size, _max, at = struct.unpack_from('<HHIII', d, 20 + 16 * i)
+        if fmt == 0x0204:
+            name = d[keys + k:d.index(b'\0', keys + k)].decode('latin1')
+            out[name] = d[data + at:data + at + size].rstrip(b'\0').decode('utf-8', 'replace')
+    return out
+
+
+def check_empires(path):
+    """The PS3 disc of Dynasty Warriors 6: Empires, as a decrypted image, a folder of the disc's files, or a folder
+    with its LINKDATA.IDX/.BIN. Only the European disc has been tried. info['source'] is what the converters get."""
+    c = Check('Empires PS3 disc', path)
+    if not path or not os.path.exists(path):
+        return c.fail('choose the PS3 disc image (.iso) or the folder with the disc\'s files')
+    import empires
+    only = ('Only the European disc (BLES-00540) of Dynasty Warriors 6: Empires is supported: the converters take '
+            'numbered entries of its data file, and no other version has been tried.')
+    try:
+        if os.path.isdir(path):
+            usr = os.path.join(path, 'PS3_GAME', 'USRDIR')
+            source = usr if os.path.isdir(usr) else path
+            sfo = os.path.join(path, 'PS3_GAME', 'PARAM.SFO')
+            info = sfo_values(open(sfo, 'rb').read()) if os.path.isfile(sfo) else {}
+            idx = os.path.join(source, 'LINKDATA.IDX')
+            if not os.path.isfile(idx) or not os.path.isfile(os.path.join(source, 'LINKDATA.BIN')):
+                return c.fail('not supported: no PS3_GAME\\USRDIR\\LINKDATA.IDX and .BIN in this folder', only)
+            idx = open(idx, 'rb').read()
+        else:
+            source = path
+            with open(path, 'rb') as f:
+                files = empires._iso_files(f)
+
+                def part(name):
+                    out = b''
+                    for at, size in files.get(name, ()):
+                        f.seek(at)
+                        out += f.read(size)
+                    return out
+                info, idx = sfo_values(part('PS3_GAME/PARAM.SFO')), part('PS3_GAME/USRDIR/LINKDATA.IDX')
+                if not any(n.startswith('PS3_GAME/') for n in files):
+                    return c.fail('not a PS3 game disc: not supported', only)
+        serial = info.get('TITLE_ID', '')
+        c.info.update(source=source, serial=serial)
+        if serial and serial != EMPIRES_ID:
+            return c.fail('%s, %s-%s, %s: not supported' % (info.get('TITLE', 'another game').strip(), serial[:4], serial[4:],
+                                                          PS3_PREFIX.get(serial[:4], 'unknown region')), only)
+        if hashlib.sha256(idx).hexdigest() != EMPIRES_IDX_SHA256:
+            return c.fail('the data file list differs from the tested disc: not supported', 'The image may still be '
+                          'encrypted (it has to be a decrypted one) or damaged.' if serial else only)
+        if empires.Archive(source).load(EMPIRES_BODY)[:4] not in (b'G1M_', b'_M1G'):
+            return c.fail('the data file cannot be read: not supported', 'The image is still encrypted (it has to be a '
+                          'decrypted one) or damaged.')
+    except (OSError, ValueError, struct.error, IndexError, RecursionError) as ex:
+        return c.fail('not a readable PS3 disc: not supported (%s)' % ex, only)
+    return c.good('BLES-00540, Europe: the tested disc%s' % (' (folder)' if os.path.isdir(path) else ''))
 
 
 # ---------------------------------------------------------------------------------------------- tools

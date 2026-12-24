@@ -89,12 +89,12 @@ EMBED_SHA256 = '4acbed6dd1c744b0376e3b1cf57ce906f9dc9e95e68824584c8099a63025a3c3
 FFMPEG_URL = ('https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-12-20-12-53/'
               'ffmpeg-n9.1-55-g7b14643730-win64-lgpl-9.1.zip')
 FFMPEG_SHA256 = '73d47bd4e22331c0512db0c772e449aec9c623d70dbc94fe8fc4981cabe5204c'   # GitHub's asset digest
-# what the converters call (tools/audio/voice_port.py, tools/bgm/g1l.py + ps2bgm.py, tools/ps2/convert_movies.py,
+# what the converters call (tools/audio/voice_port.py + se_port.py, tools/bgm/g1l.py + ps2bgm.py, tools/ps2/convert_movies.py,
 # movie_match.py): checked in the build before it is bundled
-FFMPEG_NEEDS = {'encoders': ['libvorbis', 'wmv2', 'wmav2', 'rawvideo', 'pcm_s16le'],
+FFMPEG_NEEDS = {'encoders': ['libvorbis', 'wmv2', 'wmav2', 'rawvideo', 'pcm_s16le', 'pcm_f32le'],
                 'decoders': ['mpeg2video', 'vorbis', 'pcm_s16le', 'wmv3', 'wmapro'],
                 'filters': ['aresample', 'volume', 'scale', 'pad'],
-                'muxers': ['ogg', 'asf', 's16le', 'rawvideo'],
+                'muxers': ['ogg', 'asf', 's16le', 'f32le', 'rawvideo'],
                 'configuration': ['--enable-libvorbis', '--enable-libsoxr']}
 
 PKG = 'DW6 Overhaul'
@@ -454,6 +454,7 @@ def bundle_ffmpeg(pkg, exe, lic, desc, allow_gpl):
              '',
              'What the overhaul uses it for (it is only run as a separate program; nothing is linked against it):',
              '  PS2 voices: resample the decoded PS2 clips (soxr) and encode them to Ogg Vorbis (libvorbis).',
+             '  Japanese battle shouts: resample the decoded clips of the Japanese PS2 disc (soxr).',
              '  PS2 battle music: encode the three decoded PS2 themes to Ogg Vorbis (libvorbis).',
              '  PS2 movies: decode the PS2 MPEG-2 video and encode it to WMV2 + WMA2 for the PC movie player.',
              '',

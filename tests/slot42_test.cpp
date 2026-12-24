@@ -1,0 +1,322 @@
+// Offline test of game/slot42.cpp against the real game code and a real save.
+//
+//   cl /nologo /std:c++20 /EHsc /W4 /MT /DUNICODE /I src /I include tests\slot42_test.cpp src\game\slot42.cpp
+//      src\game\slot42_content.cpp src\game\slot42_voice.cpp
+//      /link /BASE:0x20000000 /DYNAMICBASE:NO /FIXED        (x86)
+//   slot42_test.exe <DW6_WIN.exe> <copy of save.dat> <empty work folder> <extracted/pc> <voice.bin>
+//                   [copy of save_guests.dat]
+//
+// Maps the exe's sections at 0x400000 in this process, installs the slot, then runs the game's own save
+// constructor, record getter, player loader and kingdom lookup, and a load -> save -> load round trip. The
+// settings are read once, so each combination of them gets a process of its own (slot42_options_test.inc).
+#include <windows.h>
+
+#include <cstdarg>
+#include <cstdio>
+#include <cstring>
+#include <fstream>
+#include <iterator>
+#include <string>
+#include <vector>
+
+#include "core/config.h"
+#include "core/hooks.h"
+#include "core/log.h"
+#include "game/ps2content.h"
+#include "game/slot42.h"
+#include "game/slot42_content.h"
+
+static std::wstring g_dir;
+static int g_fail = 0;
+static DW6OV_Settings g_settings = {};
+#define CHECK(c) \
+  do { \
+    if (!(c)) { ++g_fail; std::printf("FAIL line %d: %s\n", __LINE__, #c); } \
+  } while (0)
+
+namespace dw6::config {
+const std::wstring& GameDir() { return g_dir; }
+DW6OV_Settings& Get() { return g_settings; }
+}
+namespace dw6::log {
+void Write(const char* fmt, ...) {
+  va_list a;
+  va_start(a, fmt);
+  std::printf("  log: ");
+  std::vprintf(fmt, a);
+  std::printf("\n");
+  va_end(a);
+}
+}
+namespace dw6::hooks {
+bool WriteMemory(void* p, const void* d, size_t n) { std::memcpy(p, d, n); return true; }
+bool Matches(uintptr_t a, const uint8_t* e, size_t n) { return std::memcmp(reinterpret_cast<void*>(a), e, n) == 0; }
+// Every function detoured here starts with whole position-independent instructions.
+bool Detour(void* target, void* detour, void** original, const char*) {
+  const auto t = reinterpret_cast<uint32_t>(target);
+  const int n = t == 0x4EF840 ? 10 : t == 0x423C10 ? 7 : 6;
+  auto* tramp = static_cast<uint8_t*>(VirtualAlloc(nullptr, 64, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE));
+  std::memcpy(tramp, target, n);
+  const auto jump = [](uint8_t* at, uint32_t to) {
+    at[0] = 0xE9;
+    *reinterpret_cast<uint32_t*>(at + 1) = to - reinterpret_cast<uint32_t>(at) - 5;
+  };
+  jump(tramp + n, t + n);
+  jump(static_cast<uint8_t*>(target), reinterpret_cast<uint32_t>(detour));
+  *original = tramp;
+  return true;
+}
+}
+namespace dw6::game {
+static int g_files42 = 0;
+int RegisterVirtualFile(const std::wstring&) { return g_files42++; }
+bool VirtualFileRange(int id, uint32_t* off, uint32_t* size) {
+  *off = 0x10000u * (id + 1);
+  *size = 100u + id;
+  return true;
+}
+bool Ps2ContentActive() { return true; }
+bool SaveHooksInstalled() { return true; }
+std::wstring SaveFolderFile(const wchar_t* n) { return g_dir + n; }
+uint32_t SaveCrc32(const void* data, size_t n) {
+  uint32_t c = ~0u;
+  for (size_t i = 0; i < n; ++i) {
+    c ^= static_cast<const uint8_t*>(data)[i];
+    for (int k = 0; k < 8; ++k) c = (c >> 1) ^ (0xEDB88320u & (0u - (c & 1u)));
+  }
+  return ~c;
+}
+}
+
+using namespace dw6::game;
+constexpr uint32_t kSize = 0x33D18;
+static uint8_t* const live = reinterpret_cast<uint8_t*>(0x7B2A88);
+static uint8_t* const staging = reinterpret_cast<uint8_t*>(0x77EAA8);
+static uint8_t* const flow = reinterpret_cast<uint8_t*>(0x775018);
+
+static std::vector<uint8_t> Load(const wchar_t* p) {
+  std::ifstream f(p, std::ios::binary);
+  return {std::istreambuf_iterator<char>(f), {}};
+}
+static uint32_t& U32(uint8_t* p, uint32_t o) { return *reinterpret_cast<uint32_t*>(p + o); }
+
+static uint8_t* RecordOf(int officer) {  // FUN_0060e870
+  uint8_t* r;
+  __asm {
+    mov eax, officer
+    mov ecx, 0x7B2A88
+    mov edx, 0x60E870
+    call edx
+    mov r, eax
+  }
+  return r;
+}
+static void Commit(uint8_t* src, uint8_t* result, uint8_t* options) {  // FUN_0042cb60, up to 0x42CC94
+  __asm {
+    push options
+    push result
+    mov eax, src
+    mov edx, 0x42CB60
+    call edx
+    add esp, 8
+  }
+}
+static int Kingdom(int c) { return reinterpret_cast<int(__cdecl*)(int)>(0x423490)(c); }
+
+static void DoLoad() { std::memcpy(live, staging, kSize); Slot42OnSaveLoaded(live); }
+static void DoStore() { Slot42BeforeStore(live); std::memcpy(staging, live, kSize); Slot42AfterStore(staging); }
+
+#include "slot42_content_test.inc"
+#include "slot42_options_test.inc"
+
+constexpr size_t kImage = 0x3F4000;  // SizeOfImage rounded up
+
+// The exe's address range is often taken by the time main runs: start a suspended copy of this program and
+// reserve the range there first.
+static int RunChild(const wchar_t* mode) {
+  wchar_t self[MAX_PATH];
+  GetModuleFileNameW(nullptr, self, MAX_PATH);
+  for (int attempt = 0; attempt < 20; ++attempt) {
+    std::wstring cmd = std::wstring(GetCommandLineW()) + L" child:" + mode;
+    STARTUPINFOW si = {sizeof(si)};
+    PROCESS_INFORMATION pi = {};
+    if (!CreateProcessW(self, cmd.data(), nullptr, nullptr, TRUE, CREATE_SUSPENDED, nullptr, nullptr, &si, &pi)) return 2;
+    const bool ok = VirtualAllocEx(pi.hProcess, reinterpret_cast<void*>(0x400000), kImage, MEM_RESERVE | MEM_COMMIT,
+                                   PAGE_EXECUTE_READWRITE) != nullptr;
+    DWORD code = 2;
+    if (ok) {
+      ResumeThread(pi.hThread);
+      WaitForSingleObject(pi.hProcess, INFINITE);
+      GetExitCodeProcess(pi.hProcess, &code);
+    } else {
+      TerminateProcess(pi.hProcess, 2);
+    }
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    if (ok) return static_cast<int>(code);
+  }
+  return std::printf("0x400000 could not be reserved\n"), 2;
+}
+
+int wmain(int argc, wchar_t** argv) {
+  const std::wstring last = argc > 5 ? argv[argc - 1] : L"";
+  if (last.rfind(L"child:", 0) != 0) {
+    if (argc != 6 && argc != 7) return 2;
+    int bad = 0;
+    for (const wchar_t* mode : {L"base", L"00", L"10", L"01", L"11", L"off"}) bad |= RunChild(mode);
+    std::printf(bad ? "FAILED\n" : "every part passed\n");
+    return bad;
+  }
+  const std::wstring mode = last.substr(6);
+  setvbuf(stdout, nullptr, _IONBF, 0);
+  g_dir = argv[3];
+  if (g_dir.back() != L'\\') g_dir += L'\\';
+  const auto exe = Load(argv[1]), save = Load(argv[2]);
+  if (save.size() < kSize) return std::printf("save.dat is %zu bytes\n", save.size()), 2;
+  const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS32*>(&exe[*reinterpret_cast<const LONG*>(&exe[0x3C])]);
+  if (nt->OptionalHeader.SizeOfImage > kImage) return std::printf("the image is larger than expected\n"), 2;
+  const auto* sec = IMAGE_FIRST_SECTION(nt);
+  for (int i = 0; i < nt->FileHeader.NumberOfSections; ++i)
+    std::memcpy(reinterpret_cast<void*>(0x400000 + sec[i].VirtualAddress), &exe[sec[i].PointerToRawData],
+                sec[i].SizeOfRawData);
+  const auto done = [] {
+    std::printf(g_fail ? "%d check(s) FAILED\n" : "all checks passed\n", g_fail);
+    return g_fail != 0;
+  };
+  g_settings.menghuo = 1;
+  for (const wchar_t* f : {L"mods\\guests\\menghuo\\body.g1m", L"mods\\guests\\menghuo\\voice.bin", L"save_guests.dat"})
+    DeleteFileW((g_dir + f).c_str());
+  if (mode != L"base") {
+    if (mode == L"off")
+      SlotOffTest(Load((std::wstring(argv[4]) + L"\\common\\unittype.bin").c_str()));
+    else
+      OptionsTest(save, mode[0] == L'1', mode[1] == L'1', argc == 8 ? argv[6] : nullptr);
+    return done();
+  }
+  int before[41];
+  for (int c = 0; c < 41; ++c) before[c] = Kingdom(c);
+
+  InstallSlot42();
+  const uint8_t* rec = Slot42Records();
+  if (!rec) return std::printf("not installed\n"), 1;
+
+  for (int c = 0; c < 41; ++c) CHECK(Kingdom(c) == before[c]);
+  CHECK(Kingdom(41) == 4 && Kingdom(42) == 4);
+
+  *reinterpret_cast<uint8_t**>(0x75C600) = live;  // what FUN_0060e550 returns once the save object exists
+  // The game's own constructor on both save objects.
+  for (uint8_t* s : {staging, live}) {
+    reinterpret_cast<void(__stdcall*)(void*)>(0x60E330)(s);
+    Slot42OnNewSave(s);
+  }
+  int empty = 0;
+  for (int i = 0; i < 50; ++i) {  // the constructor ranks stock officers by default
+    const uint8_t l = live[0x2BF6 + i * 4 + 2], s = staging[0x2BF6 + i * 4 + 2];
+    CHECK(l == s ? l < 41 : l == 42 && s == 41);
+    empty += l == 42;
+  }
+  std::printf("constructor: %d empty ranking lines\n", empty);
+  std::printf("constructor: unlocked %u, 1P %u, 2P %u\n", U32(live, 0x334C), U32(live, 0x335C), U32(live, 0x3360));
+  CHECK(U32(live, 0x334C) == 42 && U32(staging, 0x334C) == 41);
+  CHECK(U32(live, 0x3360) == 42 && U32(staging, 0x3360) == 41);
+  CHECK(!std::memcmp(rec, live + 0xB58, 41 * 0xA8));
+  CHECK(U32(const_cast<uint8_t*>(rec), 41 * 0xA8 + 8) == 144 && rec[41 * 0xA8 + 0xA4] == 0);
+  CHECK(U32(const_cast<uint8_t*>(rec), 41 * 0xA8 + 0x88) == 41);
+
+  // Record getter: every officer in the new table, "none" still falls back to officer 0.
+  for (int c = 0; c < 42; ++c) CHECK(RecordOf(c) == rec + c * 0xA8);
+  CHECK(RecordOf(42) == rec);
+
+  // The real save: load, check, save again without playing -> the same bytes.
+  std::memcpy(staging, save.data(), kSize);
+  Slot42OnSaveRead(staging);
+  DoLoad();
+  CHECK(!std::memcmp(rec, save.data() + 0xB58, 41 * 0xA8));
+  std::printf("real save: unlocked %u, 1P %u, 2P %u\n", U32(live, 0x334C), U32(live, 0x335C), U32(live, 0x3360));
+  CHECK(U32(live, 0x3360) != 41 && U32(live, 0x334C) != 41);
+  for (int i = 0; i < 50; ++i) CHECK(live[0x2BF6 + i * 4 + 2] != 41);
+  DoStore();
+  CHECK(!std::memcmp(staging, save.data(), kSize));
+
+  // FUN_00404200 loads a player's record from the table: an officer, the added one, none.
+  const auto load_player = reinterpret_cast<void(__stdcall*)(void*, int)>(0x404200);
+  uint8_t* w = const_cast<uint8_t*>(rec);
+  w[41 * 0xA8 + 4] = 77;
+  for (int c : {0, 22, 40, 41}) {
+    std::memset(flow, 0xCC, 0x150);
+    U32(flow, 0x69C) = c;
+    load_player(flow, 0);
+    CHECK(!std::memcmp(flow, rec + c * 0xA8, 0xA8));
+  }
+  U32(flow, 0x6A0) = 42;
+  load_player(flow, 1);
+  CHECK(U32(flow, 0xA8 + 0x88) == 0 && U32(flow, 0x6A8) == 8);
+
+  // Play progress lands in the table only; the save gets it at the next store. Officer 41 as player 1, player
+  // 2 absent, a ranking line of his and a truly empty one survive save.dat, which itself holds stock values.
+  w[22 * 0xA8 + 0x94] ^= 1;
+  U32(live, 0x335C) = 41;
+  live[0x2BF6 + 2] = 41;
+  live[0x2BF6 + 4 + 2] = 42;
+  DoStore();
+  CHECK(staging[0xB58 + 22 * 0xA8 + 0x94] == rec[22 * 0xA8 + 0x94]);
+  CHECK(U32(staging, 0x335C) == 41 && U32(staging, 0x3360) == 41 && staging[0x2BF6 + 6] == 41);
+  Slot42OnSaveWritten(staging);
+  std::vector<uint8_t> disk(staging, staging + kSize);
+  w[41 * 0xA8 + 4] = 0;
+  std::memset(live, 0, kSize);
+  Slot42OnSaveRead(staging);
+  DoLoad();
+  // His files are not there in this half, so his numbers read as "none" (ContentTest has the other half).
+  CHECK(U32(live, 0x335C) == 42 && U32(live, 0x3360) == 42);
+  CHECK(live[0x2BF6 + 2] == 42 && live[0x2BF6 + 6] == 42 && rec[41 * 0xA8 + 0xA4] == 0);
+  CHECK(rec[41 * 0xA8 + 4] == 77);
+
+  // The result screen's commit (cut after the part that writes officer records): both players' records go back
+  // to the table, and the newly unlocked officer's flag too.
+  {
+    static const uint8_t kGetFlow[] = {0xB8, 0x18, 0x50, 0x77, 0x00, 0xC3};       // mov eax, flow; ret
+    static const uint8_t kEnd[] = {0x5F, 0x5E, 0x5D, 0x5B, 0x59, 0xC3};           // the function's pops; ret
+    std::memcpy(reinterpret_cast<void*>(0x404110), kGetFlow, sizeof(kGetFlow));
+    std::memcpy(reinterpret_cast<void*>(0x42CC94), kEnd, sizeof(kEnd));
+    static uint8_t game[0x400], src[0x400], result[0x600], options[0x400];
+    *reinterpret_cast<uint8_t**>(0x75C434) = game;
+    U32(game, 0x1F0) = 2;
+    std::memset(src, 0x5A, sizeof(src));
+    U32(src, 0x88) = 41;
+    U32(src, 0xA8 + 0x88) = 7;
+    U32(result, 0x4B8) = 18;
+    w[18 * 0xA8 + 0xA4] = 0;
+    uint8_t zero[0xA8];
+    std::memcpy(zero, rec, sizeof(zero));
+    Commit(src, result, options);
+    CHECK(!std::memcmp(rec + 41 * 0xA8, src, 0xA8) && !std::memcmp(rec + 7 * 0xA8, src + 0xA8, 0xA8));
+    CHECK(!std::memcmp(flow, src, 2 * 0xA8));
+    CHECK(rec[18 * 0xA8 + 0xA4] == 1 && !std::memcmp(zero, rec, sizeof(zero)));
+    U32(result, 0x4B8) = 42;  // nothing unlocked
+    std::vector<uint8_t> all(rec, rec + 42 * 0xA8);
+    Commit(src, result, options);
+    CHECK(!std::memcmp(all.data(), rec, all.size()));
+  }
+
+  // Another save.dat (a backup): his progress stays, the notes about numbers do not.
+  std::memcpy(staging, save.data(), kSize);
+  U32(staging, 0x335C) = 41;
+  staging[0x100] ^= 1;
+  Slot42OnSaveRead(staging);
+  DoLoad();
+  CHECK(U32(live, 0x335C) == 42 && rec[41 * 0xA8 + 4] == 77);
+
+  // A damaged side file is ignored.
+  {
+    std::fstream f(g_dir + L"save_guests.dat", std::ios::in | std::ios::out | std::ios::binary);
+    f.seekp(200);
+    f.put('\x55');
+  }
+  Slot42OnSaveRead(staging);
+  DoLoad();
+  CHECK(rec[41 * 0xA8 + 4] == 0);
+
+  ContentTest(exe, argv[4], argv[5]);
+  return done();
+}

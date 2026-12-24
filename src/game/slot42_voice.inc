@@ -1,0 +1,36 @@
+// Code sites of slot42_voice.cpp: what each hook replaces. VOICE_BYTE(va, was, now): one byte of an operand.
+#ifdef HOOK
+HOOK(BANKHEAD, 0x0059C821, 6, "\x8B\x43\x08\xC1\xE6\x04")
+HOOK(BANKDATA, 0x0059C891, 7, "\x8B\x43\x08\x8B\x7C\x30\x14")
+HOOK(BANKREAD1, 0x0059C83A, 5, "\xE8\x61\x5E\xE6\xFF")
+HOOK(BANKREAD2, 0x0059C8A6, 5, "\xE8\xF5\x5D\xE6\xFF")
+HOOK(ONEATATIME, 0x0059CE0B, 5, "\xE8\xE0\x11\x00\x00")
+HOOK(SCREAM2D, 0x0059E154, 12, "\x83\xF8\x2E\x7F\x76\x8D\x84\x41\x4E\x0E\x00\x00")
+HOOK(SCREAM3D, 0x0059E1F4, 12, "\x83\xF9\x2E\x7F\x69\x8D\x8C\x4A\x4E\x0E\x00\x00")
+HOOK(VICTORY, 0x0040AE8C, 14, "\x8D\x9C\x00\x5D\x0E\x00\x00\x8B\x04\x85\x28\x70\x71\x00")
+HOOK(DEFEAT, 0x0040AFAD, 14, "\x8B\x0C\x85\x00\x71\x71\x00\x8D\x9C\x00\x5E\x0E\x00\x00")
+HOOK(CLIPFIND, 0x0059F3BC, 5, "\xE8\x0F\xFF\xFF\xFF")
+HOOK(CLIPREAD, 0x0059F411, 14, "\x80\xBE\xA8\x00\x00\x00\x00\x8B\x04\x85\x40\xD0\x74\x00")
+HOOK(LINE3, 0x0053FD03, 6, "\x8B\x40\x08\x83\xF8\x2E")
+HOOK(GROUP4, 0x005734A0, 6, "\x8B\x68\x08\x83\xFD\x2E")
+HOOK(LINE4, 0x005735D7, 8, "\x03\x44\x24\x18\x8B\x4C\x24\x14")
+HOOK(GROUP5, 0x0057368D, 6, "\x8B\x58\x08\x83\xFB\x2E")
+HOOK(LINE5, 0x00573735, 8, "\x03\x44\x24\x18\x8B\x4C\x24\x14")
+#endif
+#ifdef VOICE_BYTE
+VOICE_BYTE(0x00598B04, 0x35, 0x34)  // units of a battle: load the bank of group 53 too
+VOICE_BYTE(0x0059CF92, 0x06, 0x05)  // the pause between two shouts of soldiers (groups 47-53): not for him
+VOICE_BYTE(0x0059D014, 0x06, 0x05)
+VOICE_BYTE(0x0059B4EB, 0x0C, 0x0B)  // random pitch and volume (groups 41-53): not for him
+#endif
+#ifdef VOICE_CUES
+VOICE_CUE_TABLE(0x00599871)
+VOICE_CUE_TABLE(0x0059E330)
+VOICE_CUE_TABLE(0x0059E389)
+VOICE_CUE_TABLE(0x0059E42D)
+VOICE_CUES(0x00574BF6, 0xF4, 0x101)  // ja
+VOICE_CUES(0x00599862, 0xF4, 0x101)  // ja
+VOICE_CUES(0x0059E321, 0xF5, 0x102)  // jl
+VOICE_CUES(0x0059E380, 0xF4, 0x101)  // ja
+VOICE_CUES(0x0059E424, 0xF4, 0x101)  // ja
+#endif
