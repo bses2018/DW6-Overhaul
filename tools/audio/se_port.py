@@ -4,6 +4,8 @@
     python -I tools/audio/se_port.py build [--pc-se DIR] [--jp-pc DIR] [--jp-ps2 DIR] [--ffmpeg EXE] [--jobs N]
                                            [--repeat-cues] --out DIR
           writes DIR/mods/sound/se_jp/{seidx.bin,se.bin} and DIR/se_map.tsv (what every voice clip is)
+    python -I tools/audio/se_port.py english --us DIR --ffmpeg EXE [--pc-se DIR] --out DIR
+          the English shouts the PS2 release recorded again (RETAKES) in the English bank: DIR/mods/sound/se/
     python -I tools/audio/se_port.py selftest [--pc-se DIR]      parse + rebuild the stock bank: byte-identical
     python -I tools/audio/se_port.py prove --us DIR [--jp-ps2 DIR] [--pc-se DIR]
           the slot mapping by envelope correlation, PS2 clip against PC clip (needs the US disc's LINKSE)
@@ -23,8 +25,8 @@ Formats
       header and its PS-ADPCM body. Cue c plays Sset[c] -> Smpl -> Vagi, so the clip order in the body does not matter
       (it differs between banks); Prog[c] byte 6 is the cue's volume.
 
-Sources, per clip and in this order: the Japanese PC release (same slot, taken as it is), the Japanese PS2 disc
-(pc_to_ps2), the English clip. Everything but the replaced clips keeps its stock bytes. The file is never larger than
+Sources, per clip and in this order: the Japanese PC release (same slot, taken as it is; JP_RETAKES: the disc first),
+the Japanese PS2 disc (pc_to_ps2), the English clip. Everything but the replaced clips keeps its stock bytes. The file is never larger than
 the stock one: src/game/loose_files.cpp can only serve it in the stock entry's place, and the game's sound memory is a
 fixed pool (0x3080000 bytes) that the stock banks fill to about 90%.
 Standard library + ffmpeg (the PS2 clips are 18,000 or 11,025 Hz and are resampled to 48,000 Hz with soxr).
@@ -61,6 +63,12 @@ US_LINKSE = os.path.join(ROOT, 'extracted', 'ps2_disc')
 LIGHT = {1: 1, 2: 2, 5: 5, 6: 6, 7: 7}
 SOLDIER = {**LIGHT, 17: 8, 18: 9}
 ALIAS = {'generic': {0: 0, 3: 3, 4: 4, 8: 8, 9: 9, 10: 10, 11: 11, 12: 12}, 'soldier': {0: 0, 3: 3, 4: 4}}
+
+
+# Shouts the PS2 release recorded again: one of Ma Chao's on both discs, all of Yue Ying's on the American one
+# (`prove`: every other clip of an officer is the PC's own).
+JP_RETAKES = {(43, 8)}
+RETAKES = {(43, 8)} | {(53, s) for s in range(15)}
 
 
 def pc_to_ps2(pair, repeat=False):
@@ -275,7 +283,7 @@ def fit(chunks, stock, new):
         else:
             q = max(grown, key=lambda x: len(chunks[2 * x + 1]) - len(stock[2 * x + 1]))
             new[q] = {}
-            notes.append('pair %d: English, its Japanese clips do not fit' % q)
+            notes.append('pair %d: English, its new clips do not fit' % q)
         chunks[2 * q], chunks[2 * q + 1] = build_pair(stock[2 * q], stock[2 * q + 1], new[q])
     return notes
 
@@ -322,11 +330,15 @@ def cmd_build(a):
             cues = []
         for slot in en:
             c = pc.get(slot)
+            again = (q, slot) in JP_RETAKES and ps2 and ps2[1].get(slot, len(cues)) < len(cues) and cues[ps2[1][slot]]
             if c and c.pcm and c.width == en[slot].width and 8000 <= c.rate <= RATE:
-                if c.pcm != en[slot].pcm:
+                if again:       # the disc's take; this one if the disc's does not convert
+                    new[q][slot], src[q, slot] = (c.pcm, c.rate), ('jp_pc', c.rate, 1.0)
+                elif c.pcm != en[slot].pcm:
                     new[q][slot], src[q, slot] = (c.pcm, c.rate), ('jp_pc', c.rate, 1.0)
                     continue
-                src[q, slot] = ('same', c.rate, 1.0)    # the English recording: the disc may still have another
+                else:
+                    src[q, slot] = ('same', c.rate, 1.0)    # the English recording: the disc may still have another
             cue = ps2[1].get(slot) if ps2 else None
             if cue is not None and cue < len(cues) and cues[cue]:
                 jobs.append((q, slot, cue, ps2[0]) + cues[cue])
@@ -371,6 +383,40 @@ def cmd_build(a):
                                                  ', '.join('%s %d' % kv for kv in sorted(count.items()))))
     print('  largest set of voice banks in memory: %d bytes (stock %d)' % (pool_bytes(chunks), pool_bytes(stock)))
     for n in problems + notes:
+        print('  ' + n)
+    return 0
+
+
+def cmd_english(a):
+    out = os.path.join(a.out, 'mods', 'sound', 'se')
+    paths = [os.path.join(out, n) for n in ('seidx.bin', 'se.bin')]
+    for p in paths:
+        if os.path.isfile(p):
+            os.remove(p)
+    _, data, stock = load_bank(a.pc_se)
+    if len(data) != STOCK_SIZE:
+        raise SystemExit('se_port: %s/se.bin is %d bytes, not the English release\'s %d' % (a.pc_se, len(data), STOCK_SIZE))
+    us, new, src = Linkse(a.us), {}, {}
+    for q, slot in sorted(RETAKES):
+        b, cues = pc_to_ps2(q)
+        adpcm, rate, _ = us.bank(b)[cues[slot]]
+        pcm, gain = resample(a.ffmpeg, V.decode_psx(adpcm), rate, 1.0)
+        new.setdefault(q, {})[slot], src[q, slot] = (pcm, RATE), ('us_ps2', rate, gain)
+    chunks = list(stock)
+    for q in new:
+        chunks[2 * q], chunks[2 * q + 1] = build_pair(stock[2 * q], stock[2 * q + 1], new[q])
+    notes = fit(chunks, stock, new)
+    nidx, nbin = build_bank(chunks)
+    _, count = check(stock, nidx, nbin, new, src)
+    os.makedirs(out, exist_ok=True)
+    for p, d in zip(paths, (nidx, nbin)):
+        with open(p + '.part', 'wb') as f:
+            f.write(d)
+        os.replace(p + '.part', p)
+    print('%s: %d bytes (stock %d); clips: %s' % (paths[1], len(nbin), STOCK_SIZE,
+                                                 ', '.join('%s %d' % kv for kv in sorted(count.items()))))
+    print('  largest set of voice banks in memory: %d bytes (stock %d)' % (pool_bytes(chunks), pool_bytes(stock)))
+    for n in notes:
         print('  ' + n)
     return 0
 
@@ -479,6 +525,12 @@ def main(argv=None):
                    'used for another slot (as the PS2 game does), instead of keeping the English clip there')
     p.add_argument('--out', required=True)
     p.set_defaults(fn=cmd_build)
+    p = sub.add_parser('english')
+    p.add_argument('--pc-se', default=PC_SE)
+    p.add_argument('--us', default=US_LINKSE)
+    p.add_argument('--ffmpeg', required=True)
+    p.add_argument('--out', required=True)
+    p.set_defaults(fn=cmd_english)
     p = sub.add_parser('selftest')
     p.add_argument('--pc-se', default=PC_SE)
     p.set_defaults(fn=cmd_selftest)

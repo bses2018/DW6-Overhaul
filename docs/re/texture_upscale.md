@@ -549,7 +549,7 @@ Add CPU time for PNG I/O. x4 output is about 15,200 MP, about 30 GB of PNGs if e
 
 ## 9. The Renbu aura (`[Quality] renbu_aura`, 2026-12-14) [high for the code and data, in-game look unverified]
 
-User report: "the Renbu aura looks tacky ... a high-quality upscale or remove it". Setting: 0 off, 1 stock, 2 enhanced (default). In the ini, the native overlay (Image Quality) and the ReShade page (Image Quality).
+User report: "the Renbu aura looks tacky ... a high-quality upscale or remove it". Setting: 0 off, 1 stock, 2 enhanced (default). In the ini, the native overlay (Gameplay) and the ReShade page (Gameplay).
 
 ### 9.1 What draws it
 
@@ -591,3 +591,36 @@ The two predicate pointers in the table (0x756CE8, 0x756CF0) and the two update 
 2. Switch to 1 mid-battle: stock wisps at once. Switch to 0: the aura disappears within a frame and the gauge stays. Raise the level again: no aura. Switch back to 1: it reappears.
 3. Level 3 with 0: no lightning around the body either (it belongs to effects 135/136).
 4. Shimmer: at 1080p the 4x texture is minified. If it sparkles, the effect sampler ignores mips; rebuild at 2x (`AURA_SCALE = 2`).
+
+## Large portraits of the select screen at 4x
+
+The select screen draws a portrait of 680 x 512 texels at 1.2 times its size on a screen of 1280 x 720 (0x5A8A2A to 0x5A8AAC, scale at 0x725404). At 3840 x 2160 that is 2448 x 1843 pixels, so the 2x sheets are stretched 1.8 times. `tools/upscale/select_portraits.py` writes textures 2 to 9 of `charasel_e.lzp` at 8192 x 4096 (32 MB each, 256 MB of video memory instead of 64).
+
+- Stock officers: from the x4 pictures of the first run in `work/ui_menu`, no new GPU work.
+- Added officers: their portraits were drawn 3 times larger than the source (Meng Huo 1.54), so the tool goes back to that size and sends it through Real-ESRGAN (a few seconds).
+- **For players (2026-12-26):** `dw6manager portraits --game <folder>` does this for the added officers that are installed, on the player's own graphics card. It needs the two programs of the local texture run (`dw6tex.exe`, a separate download of ours, and `realesrgan-ncnn-vulkan` with its models) and says where to get the one that is missing; without it the portraits stay at 2x. Each portrait goes through once: the record remembers its checksum, and a portrait keeps its size when another officer is added. A ready-made download is no way: the pictures come from the player's Warriors Orochi 3, Empires and Dynasty Warriors 8, and a file is named by a sheet with up to six portraits, so it would fit only one choice of officers. Tested offline with a stand-in for Real-ESRGAN. The launcher has no button for it yet.
+- Textures 2 to 7 (the game's own officers) at 4x are only on the author's PC: `tools/manifest.tsv`, and so the texture pack made by it, has them at 2x. They are made from the PC game like the rest of it, so the next version of the pack can hold them (six files of 32 MB).
+- **The other pictures of an officer: see the next section.** `portraits` makes both.
+- **Run it last after every new officer's kit.** `tools/newchars/art.py` only stretches a new portrait into the 4x sheet. From a sheet that holds finished officers too, take only the new cells: a second pass changes the others without a gain.
+- The faces in the strip (texture 33, 43) stay at 2x: about one texel for each pixel at 4K.
+- Not measured yet: how long the select screen takes to load them, and the address space while one is read (32 MB for the file and 32 MB for the copy).
+
+## The officer's picture on the loading screen and after a battle (2026-12-26)
+
+Both screens draw the first 720 x 720 texels of texture 0 of the player's menu pack (`chara<nn>.lzp`; sprite 0x713840, from `FUN_005AB390` and `FUN_0060A850`), 720 lines high on a screen of 720, for both players. The page in the station (`FUN_005FC750`) uses the same place. At 3840 x 2160 that is 2160 pixels from the 1440 of the 2x page, for every officer.
+
+**Why the added officers looked soft.** Their 2x page was found and used (`texreplace: hit`), but `tools/newchars/art.py` draws a face of 296 x 384 into it, four times as large, with a plain filter. The 41 of the game went through Real-ESRGAN. Meng Huo's pack, his gauntlets' and the six packs with PS2 weapons (officers 20, 22, 23, 27, 30, 40, also their narration pictures) had no 2x page at all.
+
+**`tools/upscale/officer_pictures.py`** puts it right: a stretched picture goes back to the size of its source, through `realesrgan-x4plus` (the model of the stock portraits; the anime one gives eyes and lips drawn outlines) and into the page again; a page without a 2x version goes through as a whole. The faces beside messages of officers 42 to 50 (`station_e.lzp` textures 30 and 42, stretched 1.92 times) get the same. A picture must not go through twice, and the file does not show whether it did.
+
+| Place | Before | Now |
+|---|---|---|
+| Loading screen, after a battle, station page, players 1 and 2 | soft for ten added officers and six with PS2 weapons | like the stock officers |
+| Face beside a message | a little soft for 42-50 | sharp |
+| Narration pictures of the six | 1x | 2x |
+| Select screen, large portrait | 4x (section above) | the same |
+| Select screen strips, icons, name plates, result list | drawn at about their own size, or from a larger picture | not touched |
+
+**In the installer** (`Mods.sharpen_pictures`): after an install with added officers or moveset sets, when `dw6tex.exe` and Real-ESRGAN are there, or by `dw6manager portraits`. Each officer's own pictures go through once and are kept in `mods_built/<id>/sharp` with the checksum of what they were made from. The shared sheets are put together from these, so it does not matter which of the ten are installed, and nobody goes through again when another one comes or goes. A new build of the officer makes new ones. The release has neither of the two programs, so without them the pictures stay as they were. Tried on 2026-12-26 with a copy of the PC game, Jiang Wei and Da Qiao, from the player's games to the finished sheets; the subsets are in `tests/installer_test.py`.
+
+**A texture pack can carry them:** the page of a menu pack does not depend on who else is installed, so its checksum is the same for everybody with the same games and the texture pack (the name plate is drawn from the 2x letters, and comes out a little different without them). When a pack has a picture that a converter draws too, the pack's stays (`Mods.in_pack`); one made by Real-ESRGAN on the player's computer goes before both. The faces and the large portraits cannot be in a pack: their sheets are different for every choice of officers.

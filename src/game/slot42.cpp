@@ -1,17 +1,19 @@
-// A 42nd officer slot (docs/re/character_import.md section 11).
+// Officer slots after the game's 41 (docs/re/character_import.md, sections 11 and 12).
 //
-// The game has 41 officers (0-40) and uses 41 for "no officer" (no second player, empty ranking line, nothing
-// unlocked). To add officer 41, "none" becomes 42 at every site together (slot42_sites.inc, kNone), in the
-// kingdom table and in the three kinds of place save.dat keeps an officer number.
+// The game has 41 officers (0-40) and uses 41 for "nobody" (no second player, empty ranking line, nothing unlocked).
+// To add officers 41 up to n - 1, "nobody" becomes n at every site together (slot42_sites.inc, kNone), in the
+// kingdom table and in the three kinds of place save.dat keeps an officer number. n follows from the settings
+// (g_nobody): 42 with Meng Huo alone.
 //
 // The officer records sit in the middle of the save object (41 x 0xA8 at +0xB58, the next field follows
 // directly), so record 41 has no room there. The 42 instructions that reach the live records (kRecord) use a
 // larger table here instead. That table is what the game reads and writes while it runs; the save object's own
 // copy is refreshed just before each save.
 //
-// save.dat stays a stock file: it holds the 41 stock records and 41 for "none", so the game still loads it
-// without this DLL. The added officers' records, and which "none" really was an added officer, go to
-// save_guests.dat next to it.
+// save.dat stays a stock file: it holds the 41 stock records and 41 for "nobody", so the game still loads it
+// without this DLL. The added officers' records, and which "nobody" really was an added officer, go to
+// save_guests.dat next to it: eight officers per file, 49-56 in save_guests2.dat once one of them is on. Every
+// file is tied to its save.dat by a checksum of its own.
 //
 // Approach and most site addresses: SM5MOD (MIT, THIRD_PARTY_NOTICES.md).
 
@@ -21,6 +23,7 @@
 
 #include <cstddef>
 #include <cstring>
+#include <iterator>
 #include <string>
 
 #include "core/config.h"
@@ -46,7 +49,8 @@ constexpr Site kSites[] = {
 };
 
 constexpr uint8_t kStockNone = kStockOfficers;
-constexpr uint8_t kNoneNow = kOfficerCount;
+uint8_t g_nobody = kStockNone;  // the engine's value now
+
 
 constexpr uintptr_t kLiveSave = addr::OptionsSingleton;
 constexpr uintptr_t kStagingSave = 0x0077EAA8;
@@ -60,10 +64,13 @@ constexpr uint8_t kKingdomBytes[52] = {0,  1,  2,  3,  4,  17, 18, 19, 20, 21, 2
                                        23, 24, 25, 26, 27, 28, 29, 39, 10, 11, 12, 13, 14, 30, 31, 32, 33, 34,
                                        40, 41, 41, 15, 16, 35, 36, 37, 41, 41, 41, 41, 41, 41, 41, 41};
 
-// The live records. Eight spare ones, so save_guests.dat keeps its format when more officers follow.
-constexpr int kGuestRecords = 8;
-alignas(16) uint8_t g_records[(kStockOfficers + kGuestRecords) * kOfficerRecord];
-static_assert(kOfficerCount <= kStockOfficers + kGuestRecords);
+// The live records.
+alignas(16) uint8_t g_records[(kStockOfficers + kMaxGuests) * kOfficerRecord];
+
+constexpr int kPerFile = 8;
+constexpr int kFiles = (kGuests + kPerFile - 1) / kPerFile, kGuestRecords = kFiles * kPerFile;
+constexpr const wchar_t* kFileNames[] = {L"save_guests.dat", L"save_guests2.dat"};
+static_assert(kFiles <= static_cast<int>(std::size(kFileNames)) && kGuestRecords <= kMaxGuests);
 
 // Officer numbers save.dat keeps outside the records: the newly unlocked officer, both players of the interim
 // save, and the 50 lines of the Challenge ranking ({u16 score, u8 officer, u8}).
@@ -71,6 +78,10 @@ constexpr uint32_t kNumberFields[] = {0x334C, 0x335C, 0x3360};
 constexpr uint32_t kRanking = 0x2BF6;
 constexpr int kRankingLines = 50;
 constexpr int kNumbers = 3 + kRankingLines;
+constexpr int kPlayer1 = 1, kPlayer2 = 2;  // of the interim save, in that order
+
+// 1 while there is an interim save; the main menu asks for nothing else.
+constexpr uint32_t kInterim = 0x33D08;
 
 #pragma pack(push, 1)
 struct GuestFile {
@@ -78,29 +89,29 @@ struct GuestFile {
   uint32_t version;
   uint32_t size;
   uint32_t save_crc;           // of the save.dat written together with this file
-  uint8_t number[kNumbers];    // officer behind a stored "none", 0 = really none; only valid with save_crc
-  uint8_t pad[3];
-  uint8_t record[kGuestRecords][kOfficerRecord];
+  uint8_t number[kNumbers];    // officer behind a stored "nobody", 0 = really nobody; only valid with save_crc
+  uint8_t interim;             // 1: save.dat says "no interim save", but there is one with number[1] or [2] in it
+  uint8_t pad[2];
+  uint8_t record[kPerFile][kOfficerRecord];
   uint32_t crc;  // of every byte before this field
 };
 #pragma pack(pop)
 constexpr uint32_t kFileVersion = 1;
 
 SRWLOCK g_lock = SRWLOCK_INIT;
-GuestFile g_staging = {};  // belongs to the staging buffer, which always holds stock values
+GuestFile g_staging[kFiles] = {};  // belong to the staging buffer, which always holds stock values
 bool g_active = false;
 
 // The options (config.h), read once at start.
-bool g_level50 = false;
 bool g_unlock_in_battle = false;
 
 // Offsets in an officer record. Level counts from 0; title 153 is the last one of a normal level 50.
-constexpr uint32_t kRecSkills = 0, kRecTitle = 0x90, kRecLevel = 0x94, kRecExp = 0x98, kRecPoints = 0x9C, kRecOpen = 0xA4;
-constexpr uint64_t kAllSkills = (1ull << 49) - 1;
-constexpr uint32_t kTopTitle = 153, kTopLevel = 49, kTopExp = 99999;
+constexpr uint32_t kRecTitle = 0x90, kRecLevel = 0x94, kRecExp = 0x98, kRecOpen = 0xA4;
+constexpr uint32_t kRecWeapon = 8;
+uint32_t& Field(uint8_t* record, uint32_t off) { return *reinterpret_cast<uint32_t*>(record + off); }
 
 // Unlocked by winning a battle target: FUN_0042c540 looks through (scenario, target) pairs, one per officer, for
-// officers 0-40. The pair behind them is empty.
+// officers 0-40. The pair behind them is empty, and there is only that one: Meng Huo has it.
 constexpr uintptr_t kUnlockPairs = 0x0070EC68, kUnlockLoop = 0x0042C848;
 constexpr uint8_t kUnlockWas[4] = {43, 0, 0, 0};        // officer 40's pair and the empty one
 constexpr uint8_t kMengHuoPair[2] = {36, 0};            // Han Zhong, Shu side, first target (as on the PSP)
@@ -126,20 +137,42 @@ __declspec(naked) void __cdecl StockInitRecord(void* /*record*/, int /*officer*/
   }
 }
 
-void InitGuestRecord(uint8_t* r, int officer) {
+uint32_t StartWeapon(int guest) { return kGuestTable[guest].weapon_group * 3; }
+bool Counted(int guest) { return kStockOfficers + guest < g_nobody; }  // the engine knows this officer
+
+// The stock starting weapon is officer * 3. Slots without an officer have always been written with this instead:
+uint32_t EmptySlotWeapon(int guest) { return 144 + 3 * guest; }
+
+void InitGuestRecord(uint8_t* r, int guest, uint32_t weapon) {
   std::memset(r, 0, kOfficerRecord);
-  StockInitRecord(r, officer);
-  // The stock starting weapon is officer * 3; the added officers' weapons start at 144.
-  *reinterpret_cast<uint32_t*>(r + 8) = 144 + 3 * (officer - kStockOfficers);
+  StockInitRecord(r, kStockOfficers + guest);
+  Field(r, kRecWeapon) = weapon;
+}
+void InitGuestRecord(uint8_t* r, int guest) {
+  InitGuestRecord(r, guest, guest < kGuests && Counted(guest) ? StartWeapon(guest) : EmptySlotWeapon(guest));
 }
 
-void ResetFile(GuestFile& f) {
+// save_guests.dat has had records for eight officers from the start, with a start weapon nobody can carry in those
+// that had no officer yet. Such a record gets the officer's own weapon. It is one that was never played: every
+// byte up to the "unlocked" flag at +0xA4 is what the empty slot was written with. A battle changes at least the
+// experience at +0x98 or the last weapon at +8, the skill screen +0.
+void GiveFirstWeapon(uint8_t* r, int guest) {
+  uint8_t empty[kOfficerRecord];
+  InitGuestRecord(empty, guest, EmptySlotWeapon(guest));
+  if (!std::memcmp(r, empty, kRecOpen)) Field(r, kRecWeapon) = StartWeapon(guest);
+}
+
+void ResetFile(GuestFile& f, int file) {
   std::memset(&f, 0, sizeof(f));
   std::memcpy(f.magic, "DW6GUEST", 8);
   f.version = kFileVersion;
   f.size = sizeof(f);
-  for (int i = 0; i < kGuestRecords; ++i) InitGuestRecord(f.record[i], kStockOfficers + i);
+  for (int i = 0; i < kPerFile; ++i) InitGuestRecord(f.record[i], file * kPerFile + i);
 }
+void ResetFiles() {
+  for (int i = 0; i < kFiles; ++i) ResetFile(g_staging[i], i);
+}
+uint8_t* Stored(int guest) { return g_staging[guest / kPerFile].record[guest % kPerFile]; }
 
 uint32_t GetNumber(const uint8_t* save, int i) {
   if (i < 3) return *reinterpret_cast<const uint32_t*>(save + kNumberFields[i]);
@@ -152,24 +185,73 @@ void SetNumber(uint8_t* save, int i, uint8_t v) {
     save[kRanking + (i - 3) * 4 + 2] = v;
 }
 
-// Our numbers -> the stock file's. Officers 41 and up become "none" there and are remembered in `f`.
-void ToStock(uint8_t* save, GuestFile& f) {
+// An interim save with an added officer as a player only makes sense while he is there: anything else would go on with
+// somebody else in his place, and write his record over that one's.
+//  - In save.dat it does not exist (kInterim 0) if he is officer 42 or later, because neither the stock game nor
+//    an older version of this DLL can resume it. GuestFile::interim keeps the fact. Meng Huo's stays visible, as
+//    it always was.
+//  - In the live save it does not exist while his slot is off. It is not lost: g_hidden brings it back into the
+//    file at the next store, unless a new interim save has taken its place.
+struct Hidden {
+  bool is;
+  uint8_t player[2];
+} g_hidden = {};
+
+int NumberIn(int i) {  // the officer behind number i, 0 = nobody
+  for (const GuestFile& f : g_staging)
+    if (f.number[i]) return f.number[i];
+  return 0;
+}
+void NoteNumber(int i, int officer) {
+  const int file = (officer - kStockOfficers) / kPerFile;
+  if (file >= 0 && file < kFiles) g_staging[file].number[i] = static_cast<uint8_t>(officer);
+}
+
+// Our numbers -> the stock file's. Added officers become "nobody" there and are remembered in g_staging.
+void ToStock(uint8_t* save) {
+  for (GuestFile& f : g_staging) {
+    std::memset(f.number, 0, sizeof(f.number));
+    f.interim = 0;
+  }
   for (int i = 0; i < kNumbers; ++i) {
     const uint32_t v = GetNumber(save, i);
-    f.number[i] = 0;
-    if (v < kStockNone || v > kNoneNow) continue;
-    if (v != kNoneNow) f.number[i] = static_cast<uint8_t>(v);
+    if (v < kStockNone || v > g_nobody) continue;
+    if (v != g_nobody) NoteNumber(i, v);
     SetNumber(save, i, kStockNone);
+  }
+  if (save[kInterim]) {
+    g_hidden.is = false;
+  } else if (g_hidden.is) {
+    for (int p = 0; p < 2; ++p) {
+      for (GuestFile& f : g_staging) f.number[kPlayer1 + p] = 0;
+      if (g_hidden.player[p]) NoteNumber(kPlayer1 + p, g_hidden.player[p]);
+    }
+    save[kInterim] = 1;
+  }
+  if (save[kInterim] && (NumberIn(kPlayer1) > kStockOfficers || NumberIn(kPlayer2) > kStockOfficers)) {
+    save[kInterim] = 0;
+    g_staging[0].interim = 1;
   }
 }
 
-int FromStock(uint8_t* save, const GuestFile& f) {
+int FromStock(uint8_t* save) {
   int none = 0;
+  g_hidden = {};
+  const int player[2] = {NumberIn(kPlayer1), NumberIn(kPlayer2)};
+  const bool later = player[0] > kStockOfficers || player[1] > kStockOfficers;  // an old DLL keeps the mark, not them
+  if (save[kInterim] || (g_staging[0].interim && later)) {
+    for (int p = 0; p < 2; ++p) {
+      g_hidden.is |= player[p] && !Slot42GuestActive(player[p]);
+      g_hidden.player[p] = static_cast<uint8_t>(player[p]);
+    }
+    save[kInterim] = !g_hidden.is;
+    if (g_hidden.is) LOG("slot42: the interim save has officer %d and %d, who are not both there - kept, but not offered", player[0], player[1]);
+  }
   for (int i = 0; i < kNumbers; ++i) {
     if (GetNumber(save, i) != kStockNone) continue;
-    const uint8_t guest = f.number[i];
-    const bool real = guest >= kStockOfficers && guest < kOfficerCount && Slot42ContentActive();
-    SetNumber(save, i, real ? guest : kNoneNow);
+    const int guest = NumberIn(i);
+    const bool real = Slot42GuestActive(guest);
+    SetNumber(save, i, real ? static_cast<uint8_t>(guest) : g_nobody);
     none += !real;
   }
   return none;
@@ -177,48 +259,32 @@ int FromStock(uint8_t* save, const GuestFile& f) {
 
 uint8_t* GuestRecords() { return g_records + kStockBytes; }
 
-uint32_t& Field(uint8_t* record, uint32_t off) { return *reinterpret_cast<uint32_t*>(record + off); }
-uint64_t& Skills(uint8_t* record) { return *reinterpret_cast<uint64_t*>(record + kRecSkills); }
-
-// Without his files the slot must stay locked whatever the save says. Otherwise he is there from the start, or
-// with menghuo_unlock_in_battle once `file` says so; anyone who has already played him keeps him.
-void SetGuestLocks(GuestFile& file) {
+// Without an officer's files his slot must stay locked whatever the save says. Otherwise he is there from the start;
+// Meng Huo, with menghuo_unlock_in_battle, once the file says so. Who has already been played stays.
+void SetGuestLocks() {
   for (int i = 0; i < kGuestRecords; ++i) {
-    const bool real = kStockOfficers + i < kOfficerCount;
-    uint8_t* had = file.record[i];
-    if (real && (Field(had, kRecExp) || Field(had, kRecLevel))) had[kRecOpen] = 1;
+    uint8_t* had = Stored(i);
+    if (Counted(i) && (Field(had, kRecExp) || Field(had, kRecLevel))) had[kRecOpen] = 1;
     GuestRecords()[i * kOfficerRecord + kRecOpen] =
-        real && Slot42ContentActive() && (had[kRecOpen] || !g_unlock_in_battle);
+        Slot42GuestActive(kStockOfficers + i) && (had[kRecOpen] || i > 0 || !g_unlock_in_battle);
   }
 }
-
-// menghuo_level50: the live record is raised, the earned one waits here and is what gets saved.
-uint8_t g_earned[kOfficerRecord];
-bool g_raised = false;
-
-void RaiseGuest() {
-  uint8_t* r = GuestRecords();
-  g_raised = g_level50 && Slot42ContentActive() &&
-             ((Skills(r) & kAllSkills) != kAllSkills || Field(r, kRecLevel) < kTopLevel || Field(r, kRecExp) < kTopExp);
-  if (!g_raised) return;
-  std::memcpy(g_earned, r, sizeof(g_earned));
-  Skills(r) |= kAllSkills;
-  if (Field(r, kRecLevel) < kTopLevel) {
-    Field(r, kRecLevel) = kTopLevel;
-    Field(r, kRecTitle) = kTopTitle;
+// The records of g_staging are the live ones now.
+void TakeGuests() {
+  for (int i = 0; i < kGuestRecords; ++i) {
+    if (i > 0 && i < kGuests && Slot42GuestActive(kStockOfficers + i)) GiveFirstWeapon(Stored(i), i);
+    std::memcpy(GuestRecords() + i * kOfficerRecord, Stored(i), kOfficerRecord);
   }
-  if (Field(r, kRecExp) < kTopExp) Field(r, kRecExp) = kTopExp;
+  SetGuestLocks();
 }
 
-void StoreGuests(GuestFile& f) {
-  uint8_t had[kGuestRecords];
-  for (int i = 0; i < kGuestRecords; ++i) had[i] = f.record[i][kRecOpen];
-  std::memcpy(f.record, GuestRecords(), sizeof(f.record));
-  for (int i = 0; i < kGuestRecords; ++i) f.record[i][kRecOpen] |= had[i];  // locked now only for lack of his files
-  if (!g_raised) return;
-  uint8_t* r = f.record[0];
-  Skills(r) = Skills(g_earned);
-  for (uint32_t off : {kRecTitle, kRecLevel, kRecExp, kRecPoints}) Field(r, off) = Field(g_earned, off);
+void StoreGuests() {
+  for (int i = 0; i < kGuestRecords; ++i) {
+    uint8_t* to = Stored(i);
+    const uint8_t had = to[kRecOpen];
+    std::memcpy(to, GuestRecords() + i * kOfficerRecord, kOfficerRecord);
+    to[kRecOpen] |= had;  // locked now only for lack of his files
+  }
 }
 
 // Verified and written only for menghuo_unlock_in_battle. The popup and the commit already know officer 41.
@@ -227,12 +293,12 @@ bool InstallUnlock() {
   return hooks::Matches(last, kUnlockWas, sizeof(kUnlockWas)) &&
          hooks::Matches(kUnlockLoop, kUnlockLoopWas, sizeof(kUnlockLoopWas)) &&
          hooks::WriteMemory(reinterpret_cast<void*>(last + 2), kMengHuoPair, sizeof(kMengHuoPair)) &&
-         hooks::WriteValue(kUnlockLoop + 2, static_cast<uint8_t>(kOfficerCount - 1));
+         hooks::WriteValue(kUnlockLoop + 2, static_cast<uint8_t>(kStockOfficers));
 }
 
-bool ReadFileInto(GuestFile& f, bool& present) {
+bool ReadFileInto(GuestFile& f, int file, bool& present) {
   present = false;
-  const std::wstring path = SaveFolderFile(L"save_guests.dat");
+  const std::wstring path = SaveFolderFile(kFileNames[file]);
   if (path.empty()) return false;
   HANDLE h = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
   if (h == INVALID_HANDLE_VALUE) return false;
@@ -244,8 +310,15 @@ bool ReadFileInto(GuestFile& f, bool& present) {
          f.size == sizeof(f) && f.crc == SaveCrc32(&f, offsetof(GuestFile, crc));
 }
 
-bool WriteFileFrom(GuestFile f) {
-  const std::wstring path = SaveFolderFile(L"save_guests.dat");
+// The second file only with an officer in it who is on, or once it is there: then it stays with its save.dat.
+bool Wanted(int file) {
+  if (file == 0 || Slot42LastOfficer() >= kStockOfficers + file * kPerFile) return true;
+  const std::wstring path = SaveFolderFile(kFileNames[file]);
+  return !path.empty() && GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES;
+}
+
+bool WriteFileFrom(GuestFile f, int file) {
+  const std::wstring path = SaveFolderFile(kFileNames[file]);
   if (path.empty()) return false;
   f.crc = SaveCrc32(&f, offsetof(GuestFile, crc));
   const std::wstring tmp = path + L".tmp";
@@ -266,16 +339,16 @@ void Slot42OnNewSave(uint8_t* save) {
   const auto at = reinterpret_cast<uintptr_t>(save);
   if (at == kLiveSave) {
     CopyFromLive(save);
-    for (int i = 0; i < kGuestRecords; ++i)
-      InitGuestRecord(GuestRecords() + i * kOfficerRecord, kStockOfficers + i);
+    for (int i = 0; i < kMaxGuests; ++i) InitGuestRecord(GuestRecords() + i * kOfficerRecord, i);
     AcquireSRWLockExclusive(&g_lock);
-    SetGuestLocks(g_staging);
+    g_hidden = {};
+    SetGuestLocks();
     ReleaseSRWLockExclusive(&g_lock);
-    RaiseGuest();
   } else if (at == kStagingSave) {
     AcquireSRWLockExclusive(&g_lock);
-    ResetFile(g_staging);
-    ToStock(save, g_staging);  // the constructor filled in the new "none"
+    ResetFiles();
+    g_hidden = {};
+    ToStock(save);  // the constructor filled in the new "nobody"
     ReleaseSRWLockExclusive(&g_lock);
   }
 }
@@ -283,13 +356,11 @@ void Slot42OnNewSave(uint8_t* save) {
 void Slot42OnSaveLoaded(uint8_t* live) {
   if (!g_active) return;
   AcquireSRWLockExclusive(&g_lock);
-  const int none = FromStock(live, g_staging);
+  const int none = FromStock(live);
   CopyFromLive(live);
-  std::memcpy(GuestRecords(), g_staging.record, sizeof(g_staging.record));
-  SetGuestLocks(g_staging);
+  TakeGuests();
   ReleaseSRWLockExclusive(&g_lock);
-  RaiseGuest();
-  LOG("slot42: save loaded (%d stored \"none\" values moved to %d)", none, kNoneNow);
+  LOG("slot42: save loaded (%d stored \"nobody\" values moved to %d)", none, g_nobody);
 }
 
 void Slot42BeforeStore(uint8_t* live) {
@@ -308,49 +379,63 @@ void Slot42BeforeStore(uint8_t* live) {
 void Slot42AfterStore(uint8_t* staging) {
   if (!g_active || reinterpret_cast<uintptr_t>(staging) != kStagingSave) return;
   AcquireSRWLockExclusive(&g_lock);
-  ToStock(staging, g_staging);
-  StoreGuests(g_staging);
+  ToStock(staging);
+  StoreGuests();
   ReleaseSRWLockExclusive(&g_lock);
 }
 
 void Slot42OnSaveRead(uint8_t* staging) {  // worker thread
   if (!g_active) return;
-  GuestFile f;
-  bool present = false;
-  if (!ReadFileInto(f, present)) {
-    LOG("slot42: no usable save_guests.dat (%s) - the added officers start fresh", present ? "invalid" : "missing");
-    ResetFile(f);
-    f.record[0][kRecOpen] = present;  // it may have said that he is unlocked
-  } else if (f.save_crc != SaveCrc32(staging, kSaveSize)) {
-    // save.dat was changed without us (a restored backup, the game without the DLL): keep the officers'
-    // progress, but not the notes about numbers inside that other save.dat.
-    LOG("slot42: save.dat is not the one save_guests.dat was written with");
-    std::memset(f.number, 0, sizeof(f.number));
+  const uint32_t crc = SaveCrc32(staging, kSaveSize);
+  static GuestFile read[kFiles];
+  for (int i = 0; i < kFiles; ++i) {
+    GuestFile& f = read[i];
+    bool present = false;
+    if (!ReadFileInto(f, i, present)) {
+      if (present || Wanted(i))
+        LOG("slot42: no usable %ls (%s) - its officers start fresh", kFileNames[i], present ? "invalid" : "missing");
+      ResetFile(f, i);
+      if (i == 0) f.record[0][kRecOpen] = present;  // it may have said that Meng Huo is unlocked
+    } else if (f.save_crc != crc) {
+      // save.dat was changed without us (a restored backup, the game without the DLL): keep the officers'
+      // progress, but not the notes about numbers inside that other save.dat.
+      LOG("slot42: save.dat is not the one %ls was written with", kFileNames[i]);
+      std::memset(f.number, 0, sizeof(f.number));
+      f.interim = 0;
+    }
   }
   AcquireSRWLockExclusive(&g_lock);
-  g_staging = f;
+  std::memcpy(g_staging, read, sizeof(g_staging));
   ReleaseSRWLockExclusive(&g_lock);
 }
 
 void Slot42OnSaveWritten(const uint8_t* staging) {  // worker thread
   if (!g_active) return;
+  static GuestFile copy[kFiles];
   AcquireSRWLockExclusive(&g_lock);
-  g_staging.save_crc = SaveCrc32(staging, kSaveSize);
-  const GuestFile copy = g_staging;
+  const uint32_t crc = SaveCrc32(staging, kSaveSize);
+  for (GuestFile& f : g_staging) f.save_crc = crc;
+  std::memcpy(copy, g_staging, sizeof(copy));
   ReleaseSRWLockExclusive(&g_lock);
-  if (!WriteFileFrom(copy)) LOG("slot42: writing save_guests.dat failed (%lu)", GetLastError());
+  for (int i = 0; i < kFiles; ++i)
+    if (Wanted(i) && !WriteFileFrom(copy[i], i)) LOG("slot42: writing %ls failed (%lu)", kFileNames[i], GetLastError());
 }
 
 void InstallSlot42() {
   const DW6OV_Settings& set = config::Get();
-  if (!set.menghuo) {
-    InstallYiJiName();
-    return;
-  }
-  g_level50 = set.menghuo_level50 != 0;
+  uint32_t guests = 0;
+  for (int i = 0; i < kGuests; ++i) guests |= (set.*kGuestTable[i].setting ? 1u : 0u) << i;
+  // Meng Huo's slot has always been counted without his files too. Later ones are not: their number is a unit type of
+  // many battles until slot42_battles.h has moved it.
+  guests = (guests & 1) | Slot42GuestsInstalled(guests & ~1u);
+  struct OnReturn {  // does nothing if a slot is on
+    bool yi_ji;
+    ~OnReturn() { if (yi_ji) InstallYiJiName(); }
+  } on_return{!(guests & 1)};
+  if (!guests) return;
   g_unlock_in_battle = set.menghuo_unlock_in_battle != 0;
-  if (!Ps2ContentActive() || !SaveHooksInstalled()) {
-    LOG("slot42: needs the PS2 content and the save hooks - not installed");
+  if (!SaveHooksInstalled()) {
+    LOG("slot42: needs the save hooks - not installed");
     return;
   }
   bool ok = hooks::Matches(kKingdoms, kKingdomBytes, sizeof(kKingdomBytes));
@@ -364,13 +449,18 @@ void InstallSlot42() {
     LOG("slot42: nothing patched");
     return;
   }
+  if (!InstallOfficerSites()) {
+    LOG("slot42: the hooks shared with the PS2 content are not there - not installed");
+    return;
+  }
 
-  ResetFile(g_staging);
+  g_nobody = static_cast<uint8_t>(NobodyFor(guests));
+  ResetFiles();
   int none = 0, records = 0;
   for (const Site& s : kSites) {
     const uintptr_t at = s.va + s.off;
     if (s.kind == kNone) {
-      ok &= hooks::WriteValue(at, kNoneNow);
+      ok &= hooks::WriteValue(at, g_nobody);
       ++none;
     } else {
       // The code adds this displacement to the live save's address.
@@ -382,19 +472,19 @@ void InstallSlot42() {
   uint8_t kingdoms[sizeof(kKingdomBytes)];
   std::memcpy(kingdoms, kKingdomBytes, sizeof(kingdoms));
   for (uint8_t& k : kingdoms)
-    if (k == kStockNone) k = kNoneNow;
+    if (k == kStockNone) k = g_nobody;
   ok &= hooks::WriteMemory(reinterpret_cast<void*>(kKingdoms), kingdoms, sizeof(kingdoms));
 
   g_active = true;  // the sites are changed even if one write failed, so the save hooks must follow them
-  LOG("slot42: %d officers (%d \"none\" sites, %d record sites)%s", kOfficerCount, none, records,
-      ok ? "" : " - a write FAILED, restart with menghuo=0");
-  if (!ok || !InstallSlot42Content()) return;
+  LOG("slot42: %d officers (%d \"nobody\" sites, %d record sites)%s", g_nobody, none, records,
+      ok ? "" : " - a write FAILED, restart with menghuo=0 and orochi=0");
+  if (!ok || !InstallSlot42Content(guests)) return;
+  if (!Slot42GuestActive(kStockOfficers)) return;
   if (g_unlock_in_battle && !InstallUnlock()) {
     LOG("menghuo: the unlock table does not match - he is there right away");
     g_unlock_in_battle = false;
   }
-  LOG("menghuo: %s, %s", g_level50 ? "raised to level 50" : "own level",
-      g_unlock_in_battle ? "unlocked at Han Zhong" : "there right away");
+  LOG("menghuo: %s", g_unlock_in_battle ? "unlocked at Han Zhong" : "there right away");
 }
 
 }  // namespace dw6::game

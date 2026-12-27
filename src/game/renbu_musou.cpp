@@ -25,7 +25,8 @@
 // ...), so it is never written here. Instead:
 //   - the three calls to FUN_00576d80 (0x579740, 0x579796, 0x5797F6) go to
 //     RageType, which returns the wanted type for a human player with the
-//     Tome timer (+0xE0) running, and the stock result otherwise;
+//     Tome timer (+0xE0) running, and the stock result otherwise (type 12
+//     through RageType12, for the evolved outfit's aura: evolved_aura.cpp);
 //   - PlayerFrame opens that slot type with the game's opener FUN_00574310
 //     (it skips a slot already open for the same type and actor).
 // When the timer ends, RageType gives the stock type again and the game's own
@@ -41,7 +42,7 @@
 // (+0xE8 & 3):
 //   - PlayerFrame raises the gauge to thresholds[max] - 1 every frame through
 //     the game's setter FUN_004f5310, so the battle starts at the unlocked
-//     maximum; skipped during a Musou attack (+0xD8) and Swift Attack, where
+//     maximum; skipped while the Renbu item (+0xD8) or Swift Attack runs, where
 //     the game forces level 3 itself;
 //   - 0x51C159 time decay (FUN_0051bf10) fills to the same cap instead of
 //     decaying (the decay is reached only under conditions of its own: skill
@@ -58,6 +59,7 @@
 #include "core/config.h"
 #include "core/hooks.h"
 #include "core/log.h"
+#include "game/evolved_aura.h"
 #include "game/game.h"
 
 namespace dw6::game {
@@ -132,6 +134,7 @@ bool IsPlayer(const uint8_t* actor) { return (At<uint8_t>(actor, 0xE8) & 3) != 0
 // The enraged-aura slot type wanted for this actor now, or 0. Called for every
 // actor by RageType, so the player test is needed here.
 int TomeRageType(const uint8_t* actor) {
+  if (EvolvedAuraWanted(actor)) return 12;  // the evolved outfit's own aura comes first (evolved_aura.cpp)
   const uint32_t mode = config::Get().tome_aura;
   if (mode == 0 || mode > 4 || !actor || At<uint32_t>(actor, 0x34) == 0 || !IsPlayer(actor)) return 0;
   if (mode <= 2 && !(At<float>(actor, 0xE0) > 0.0f)) return 0;  // 3/4: always, Tome or not
@@ -145,6 +148,9 @@ int __stdcall RageType(const uint8_t* actor) {
   if (const int t = TomeRageType(actor)) return t;
   return reinterpret_cast<int(__stdcall*)(const uint8_t*)>(kRageTypeFn)(actor);
 }
+
+// The same for type 12, which has two looks: a slot with the wrong one closes, and PlayerFrame opens the right one.
+int __stdcall RageType12(const uint8_t* actor) { return EvolvedAuraFits(actor) ? RageType(actor) : 0; }
 
 // FUN_00574310: edi = slot type, stack (manager, actor), ret 8, al = opened.
 // It saves ebx/ebp/esi itself; edi is saved here. Offsets after push edi:
@@ -185,7 +191,7 @@ float RenbuCap(const uint8_t* actor) {
 // actor = a human player (PlayerFrame's caller walks them by address).
 void HoldRenbu(uint8_t* actor) {
   if (!g_renbu_mode || *g_renbu_mode != 1) return;
-  if (At<float>(actor, 0xD8) > 0.0f) return;                                       // Musou attack: level 3 forced
+  if (At<float>(actor, 0xD8) > 0.0f) return;                                       // Renbu item: level 3 forced
   if (At<float>(actor, 0xE0) > 0.0f && At<uint32_t>(actor, 0x150) == 1) return;  // Swift Attack: same
   const float cap = RenbuCap(actor);
   if (At<float>(actor, 0x118) < cap) {
@@ -241,6 +247,7 @@ void Diag(const uint8_t* actor) {
 bool __cdecl PlayerFrame(uint8_t* actor, uint8_t* manager) {
   Diag(actor);
   HoldRenbu(actor);
+  EvolvedAuraFrame();
   if (g_rage_hooked && manager) {
     if (const int t = TomeRageType(actor)) {
       if (OpenSlot(manager, actor, static_cast<uint32_t>(t))) ++g_n_open;
@@ -336,7 +343,7 @@ void InstallRageType() {
     return;
   }
   g_rage_hooked = Retarget(kRageCall10, &RageType) && Retarget(kRageCall11, &RageType) &&
-                  Retarget(kRageCall12, &RageType);
+                  Retarget(kRageCall12, &RageType12);
   LOG("tome aura: %s (tome_aura=%u: 0 off, 1 enraged level 3, 2 enraged level 2)",
       g_rage_hooked ? "hooked" : "patch failed", config::Get().tome_aura);
 }

@@ -9,12 +9,19 @@ licence text each one requires. Licence texts are copied from the files named wi
 - **`renodx-dynastywarriors6.addon32`** (the HDR add-on): RenoDX (with two shader files under their own
   notices), the ReShade add-on headers, Dear ImGui's header, Microsoft Detours, MinHook, frozen and gtl.
 - **The manager and converters (`tools/`)**: the fonts Courgette and Varela Round in `tools/fonts`.
-- **The release zip's `python\`**: CPython 3.12.10 (embeddable package), tkinter with Tcl/Tk 8.6.15, and
-  zlib 1.3.1 (the section "Python, Tcl/Tk and zlib").
+- **The release zip's `python\`**: CPython 3.12.10, the embeddable package (the section "Python").
+- **`DW6 Overhaul.exe`**, the launcher (`launcher/`, a program of its own): adapted from the launcher of the author's Dynasty
+  Warriors 8 port, which is modelled on the launcher of OCTR-NitroFueled-PC by Ryu7w7
+  (<https://github.com/Ryu7w7/OCTR-NitroFueled-PC>). All of `launcher/` is under the GNU General Public License,
+  version 2 or later: `launcher/LICENSE`, origin and changes in `launcher/README.md`. The release zip holds
+  its complete source in `launcher\`, with the files of Dear ImGui that it is built with in `launcher\imgui\`
+  (`licenses\launcher-SOURCE.txt`). It contains Dear ImGui (MIT,
+  licence text below) and the font Varela Round.
 - **The release zip's `bin\ffmpeg.exe`**: FFmpeg, an LGPL build (the last section).
 
-Not included, and so not listed: ReShade itself, Real-ESRGAN / realesrgan-ncnn-vulkan. A release that bundles
-either must add its notices here.
+Not included, and so not listed: ReShade itself, and Real-ESRGAN / realesrgan-ncnn-vulkan, which the launcher's
+page HD pack downloads from its makers when the player asks for it. A release that bundles either must add its
+notices here.
 
 ## DW6_ARFix (TLin-Y)
 
@@ -868,25 +875,17 @@ FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
 ```
 
-## Python, Tcl/Tk and zlib (the release zip's `python\` folder)
+## Python (the release zip's `python\` folder)
 
 The release zip runs the manager and the converters on a bundled Python, so the player needs no Python of
 their own. `tools/release/make_release.py` assembles it:
 
 - **CPython 3.12.10**, the official Windows embeddable package (amd64) from python.org,
   `python-3.12.10-embed-amd64.zip`, sha256 `4acbed6dd1c744b0376e3b1cf57ce906f9dc9e95e68824584c8099a63025a3c3`
-  (the checksum in python.org's SBOM and sigstore bundle for that file). Unmodified, apart from one added line
-  (`Lib`) in `python312._pth`. Licence: the Python Software Foundation License Version 2. The package's own
-  `LICENSE.txt` ships next to it as `python\LICENSE.txt` (and `licenses\Python-LICENSE.txt`); it also holds
+  (the checksum in python.org's SBOM and sigstore bundle for that file). Unmodified. Licence: the
+  Python Software Foundation License Version 2. The package's own `LICENSE.txt` ships next to it as `python\LICENSE.txt` (and `licenses\Python-LICENSE.txt`); it also holds
   the licences of the libraries in the Windows build (bzip2, libffi, OpenSSL, Tcl, Tk, Tix) and the terms for
   the Microsoft Visual C++ runtime DLLs it includes.
-- **tkinter with Tcl/Tk 8.6.15**: `_tkinter.pyd`, `tcl86t.dll`, `tk86t.dll`, `Lib\tkinter` and the Tcl/Tk
-  script libraries (`tcl\tcl8.6`, `tcl\tk8.6` without its demos, `tcl\tcl8`), copied from the python.org
-  installer of the same Python version (the embeddable package has no Tk). Licence: the Tcl/Tk licence
-  (BSD-style), below; also `licenses\Tcl-license.terms`, `licenses\Tk-license.terms` and
-  `python\tcl\tk8.6\license.terms`.
-- **zlib 1.3.1**: `zlib1.dll`, which `tcl86t.dll` needs, from the same installer. Licence: the zlib licence,
-  below (`licenses\zlib-LICENSE.txt`, from <https://github.com/madler/zlib/blob/v1.3.1/LICENSE>).
 
 The PSF License Version 2, from `python\LICENSE.txt`, verbatim:
 
@@ -939,123 +938,6 @@ products or services of Licensee, or any third party.
 8. By copying, installing or otherwise using Python, Licensee
 agrees to be bound by the terms and conditions of this License
 Agreement.
-```
-
-The Tcl licence, from `python\LICENSE.txt`, verbatim:
-
-```text
-This software is copyrighted by the Regents of the University of
-California, Sun Microsystems, Inc., Scriptics Corporation, ActiveState
-Corporation and other parties.  The following terms apply to all files
-associated with the software unless explicitly disclaimed in
-individual files.
-
-The authors hereby grant permission to use, copy, modify, distribute,
-and license this software and its documentation for any purpose, provided
-that existing copyright notices are retained in all copies and that this
-notice is included verbatim in any distributions. No written agreement,
-license, or royalty fee is required for any of the authorized uses.
-Modifications to this software may be copyrighted by their authors
-and need not follow the licensing terms described here, provided that
-the new terms are clearly indicated on the first page of each file where
-they apply.
-
-IN NO EVENT SHALL THE AUTHORS OR DISTRIBUTORS BE LIABLE TO ANY PARTY
-FOR DIRECT, INDIRECT, SPECIAL, INCIDENTAL, OR CONSEQUENTIAL DAMAGES
-ARISING OUT OF THE USE OF THIS SOFTWARE, ITS DOCUMENTATION, OR ANY
-DERIVATIVES THEREOF, EVEN IF THE AUTHORS HAVE BEEN ADVISED OF THE
-POSSIBILITY OF SUCH DAMAGE.
-
-THE AUTHORS AND DISTRIBUTORS SPECIFICALLY DISCLAIM ANY WARRANTIES,
-INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE, AND NON-INFRINGEMENT.  THIS SOFTWARE
-IS PROVIDED ON AN "AS IS" BASIS, AND THE AUTHORS AND DISTRIBUTORS HAVE
-NO OBLIGATION TO PROVIDE MAINTENANCE, SUPPORT, UPDATES, ENHANCEMENTS, OR
-MODIFICATIONS.
-
-GOVERNMENT USE: If you are acquiring this software on behalf of the
-U.S. government, the Government shall have only "Restricted Rights"
-in the software and related documentation as defined in the Federal
-Acquisition Regulations (FARs) in Clause 52.227.19 (c) (2).  If you
-are acquiring the software on behalf of the Department of Defense, the
-software shall be classified as "Commercial Computer Software" and the
-Government shall have only "Restricted Rights" as defined in Clause
-252.227-7014 (b) (3) of DFARs.  Notwithstanding the foregoing, the
-authors grant the U.S. Government and others acting in its behalf
-permission to use and distribute the software in accordance with the
-terms specified in this license.
-```
-
-The Tk licence (`tcl\tk8.6\license.terms`), verbatim:
-
-```text
-This software is copyrighted by the Regents of the University of
-California, Sun Microsystems, Inc., Scriptics Corporation, ActiveState
-Corporation, Apple Inc. and other parties.  The following terms apply to
-all files associated with the software unless explicitly disclaimed in
-individual files.
-
-The authors hereby grant permission to use, copy, modify, distribute,
-and license this software and its documentation for any purpose, provided
-that existing copyright notices are retained in all copies and that this
-notice is included verbatim in any distributions. No written agreement,
-license, or royalty fee is required for any of the authorized uses.
-Modifications to this software may be copyrighted by their authors
-and need not follow the licensing terms described here, provided that
-the new terms are clearly indicated on the first page of each file where
-they apply.
-
-IN NO EVENT SHALL THE AUTHORS OR DISTRIBUTORS BE LIABLE TO ANY PARTY
-FOR DIRECT, INDIRECT, SPECIAL, INCIDENTAL, OR CONSEQUENTIAL DAMAGES
-ARISING OUT OF THE USE OF THIS SOFTWARE, ITS DOCUMENTATION, OR ANY
-DERIVATIVES THEREOF, EVEN IF THE AUTHORS HAVE BEEN ADVISED OF THE
-POSSIBILITY OF SUCH DAMAGE.
-
-THE AUTHORS AND DISTRIBUTORS SPECIFICALLY DISCLAIM ANY WARRANTIES,
-INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE, AND NON-INFRINGEMENT.  THIS SOFTWARE
-IS PROVIDED ON AN "AS IS" BASIS, AND THE AUTHORS AND DISTRIBUTORS HAVE
-NO OBLIGATION TO PROVIDE MAINTENANCE, SUPPORT, UPDATES, ENHANCEMENTS, OR
-MODIFICATIONS.
-
-GOVERNMENT USE: If you are acquiring this software on behalf of the
-U.S. government, the Government shall have only "Restricted Rights"
-in the software and related documentation as defined in the Federal
-Acquisition Regulations (FARs) in Clause 52.227.19 (c) (2).  If you
-are acquiring the software on behalf of the Department of Defense, the
-software shall be classified as "Commercial Computer Software" and the
-Government shall have only "Restricted Rights" as defined in Clause
-252.227-7013 (b) (3) of DFARs.  Notwithstanding the foregoing, the
-authors grant the U.S. Government and others acting in its behalf
-permission to use and distribute the software in accordance with the
-terms specified in this license.
-```
-
-The zlib licence (`LICENSE` of zlib 1.3.1), verbatim:
-
-```text
-Copyright notice:
-
- (C) 1995-2022 Jean-loup Gailly and Mark Adler
-
-  This software is provided 'as-is', without any express or implied
-  warranty.  In no event will the authors be held liable for any damages
-  arising from the use of this software.
-
-  Permission is granted to anyone to use this software for any purpose,
-  including commercial applications, and to alter it and redistribute it
-  freely, subject to the following restrictions:
-
-  1. The origin of this software must not be misrepresented; you must not
-     claim that you wrote the original software. If you use this software
-     in a product, an acknowledgment in the product documentation would be
-     appreciated but is not required.
-  2. Altered source versions must be plainly marked as such, and must not be
-     misrepresented as being the original software.
-  3. This notice may not be removed or altered from any source distribution.
-
-  Jean-loup Gailly        Mark Adler
-  jloup@gzip.org          madler@alumni.caltech.edu
 ```
 
 ## FFmpeg (the release zip's `bin\ffmpeg.exe`)

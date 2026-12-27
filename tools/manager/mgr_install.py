@@ -1,4 +1,4 @@
-"""Install / uninstall for the DW6 Overhaul manager (no tkinter here: the CLI and the GUI both use this).
+"""Install / uninstall for the DW6 Overhaul manager (the command line and the launcher's jobs both use this).
 
 Install:
   1. build:  tools/build_all.py runs in a subprocess with the build_all components of the chosen manager
@@ -16,12 +16,15 @@ Install:
              chosen: it would downgrade hi-res art from a pack or a GPU run.
   3. patch:  the Large Address Aware flag of DW6_WIN.exe (backup DW6_WIN.exe.pre-laa.bak) and the
              dw6overhaul.ini keys of the chosen components (their earlier values are recorded).
-  4. mods:   the guest characters of the Mods tab (mgr_mods.py) change files the components install. They are taken off
+  4. mods:   the added officers and the other mods (mgr_mods.py) change files the components install. They are taken off
              before step 2 and put back on after step 3, on whatever the components are now.
+  A component that is installed already is not made again when another one is installed, unless it was asked for by name or
+  a new version of the overhaul makes other files for it (Component.rev). One that cannot be built is left out with
+  everything that needs it; the others are installed.
   Everything is recorded in <game>\\dw6overhaul_install\\install.json (saved as it goes). Re-installing keeps the
   first backup of each file, so the originals are never overwritten by the overhaul's own files.
 Uninstall (all, or some components): removes the files the manager added, moves the backups back, restores
-the ini keys and clears the LAA flag it set. Saves (save.dat, save_ps2.dat) and the game's own files are never
+the ini keys and clears the LAA flag it set. Saves (all five of save*.dat, SAVES below) and the game's own files are never
 touched otherwise. A full uninstall also deletes the work and staging folders (keep_work=True keeps them): the
 default ones under <game>\\dw6overhaul_install\\, and ones chosen elsewhere only when the manager created them.
 
@@ -34,6 +37,7 @@ import hashlib
 import json
 import os
 import shutil
+import struct
 import subprocess
 import sys
 import time
@@ -46,12 +50,14 @@ for _p in (HERE, TOOLS):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 import build_all as B            # noqa: E402
+import mgr_adopt                 # noqa: E402
 import mgr_components as C       # noqa: E402
 import mgr_inputs as I           # noqa: E402
 import mgr_mods                  # noqa: E402
 import mgr_pack as P             # noqa: E402
 
 STATE_DIR = 'dw6overhaul_install'
+HD_DIR = 'work_hd'          # of mgr_hd.py
 STATE = 'install.json'
 LAA_BAK = 'DW6_WIN.exe.pre-laa.bak'
 BINARIES = {    # game-folder file -> (component, candidate sources relative to the release / checkout)
@@ -59,11 +65,14 @@ BINARIES = {    # game-folder file -> (component, candidate sources relative to 
     'renodx-dynastywarriors6.addon32': ('hdr', ['bin/renodx-dynastywarriors6.addon32',
                                                 'build/dist/renodx-dynastywarriors6.addon32']),
 }
-NEVER_TOUCH = {'save.dat', 'save_ps2.dat', 'save_guests.dat', 'dw6_win.exe', 'linkdata_uk.idx', 'linkdata_uk.bin'}
-# The window's remembered fields: next to the manager (the release folder), not in the user profile
+# The save set belongs together; save_guests2.dat (officers from number 50 on, Tadakatsu first) may not exist yet
+SAVES = ('save.dat', 'save_ps2.dat', 'save_guests.dat', 'save_guests2.dat', 'save_outfits.dat')
+NEVER_TOUCH = {*SAVES, 'dw6_win.exe', 'linkdata_uk.idx', 'linkdata_uk.bin'}
+# The launcher's settings: next to it (the release folder), not in the user profile
 SETTINGS = os.path.join(REPO, 'manager-settings.json')
 
 
+OTHER_GAMES = 'dw8', 'wo3u', 'woz', 'wo2', 'strikeforce'     # only for outfits and added officers; checked by mgr_games.py
 WORK_DIR = 'work'                   # <game>\dw6overhaul_install\work: the converters' work folder
 STAGING_DIR = 'staging'             # <game>\dw6overhaul_install\staging\mods: the built mods folder
 OWNED_MARK = '.dw6overhaul-folder'  # put in a work / staging folder of the player's choosing that the manager created,
@@ -91,12 +100,17 @@ class Options:
 
     def __init__(self, game=None, ps2=None, x360=None, jp=None, pack=None, ffmpeg=None, work=None, staging=None,
                  bin_dir=None, components=None, partial=False, force_replace=False, skip_build=False, keep_work=False,
-                 jp_ps2=None, empires=None, mods=None, mod_options=None):
+                 jp_ps2=None, empires=None, mods=None, mod_options=None, again=False, **games):
         self.game, self.ps2, self.x360, self.jp, self.pack, self.ffmpeg = game, ps2, x360, jp, pack, ffmpeg
         self.jp_ps2 = jp_ps2        # the Japanese PS2 disc: the Japanese voices without jp, else their PS2-only lines
         self.empires = empires      # the PS3 disc of Dynasty Warriors 6: Empires, for the mods
         self.mods = mods            # ids of mgr_mods to have on after this run; None = leave them as they are
         self.mod_options = mod_options or {}        # {key in [Content]: bool} to change
+        self.again = again          # make everything that is chosen again, also what is installed
+        for name in OTHER_GAMES:
+            setattr(self, name, games.pop(name, None))
+        if games:
+            raise TypeError('unknown options: %s' % ', '.join(games))
         dw, ds = default_paths(game)
         self.work = work or dw
         self.staging = staging or ds
@@ -140,20 +154,42 @@ class Inputs:
                 self.pack_error = str(ex)
         self.bin = find_binary('dinput8.dll', o.bin_dir)
         self.addon = find_binary('renodx-dynastywarriors6.addon32', o.bin_dir)
+        import mgr_games
+        self.checks = {'pc': self.pc, 'ps2': self.ps2, 'x360': self.x360, 'jp': self.jp, 'jp_ps2': self.jp_ps2,
+                       'empires': self.empires, 'ffmpeg': self.ffmpeg}         # None: not given
+        self.checks.update({g: mgr_games.check(g, getattr(o, g)) if getattr(o, g, None) else None for g in OTHER_GAMES})
+
+    def sources(self):
+        """{game or ffmpeg: path} of what can be used, as the converters take it"""
+        return {k: c.info.get('source') or c.path or c.title for k, c in self.checks.items() if c and c.ok}
 
     def have(self):
+        return {**self.have_games(), **self.have_looks()}
+
+    def have_looks(self):
+        """The outfits that can come from more than one game (build_all.LOOKS)"""
+        def ok(game):
+            return bool(self.checks[game] and self.checks[game].ok)
+        wo3u = self.checks['wo3u'].info.get('looks', ()) if ok('wo3u') else ()
+        packs = [p.lower() for p in self.checks['dw8'].info.get('packs', ())] if ok('dw8') else ()
+        return {**{x + '_any': x in wo3u or x in packs for x in ('dw3', 'dw4', 'dw5')}, 'dw7_any': 'dw7' in wo3u or ok('dw8'),
+                'evolved_any': 'evolved' in wo3u or ok('strikeforce')}
+
+    def have_games(self):
         ps2 = bool(self.ps2 and self.ps2.ok)
         return {'pc': self.pc.ok, 'ps2': ps2, 'ps2mov': ps2 and bool(self.ps2.info.get('movies_ok')),
                 'x360': bool(self.x360 and self.x360.ok), 'jp': bool(self.jp and self.jp.ok),
                 'jp_ps2': bool(self.jp_ps2 and self.jp_ps2.ok),
                 # voice_jp: the Japanese PC release, or the Japanese PS2 disc alone (its clips are converted: ffmpeg)
                 'jp_any': bool(self.jp and self.jp.ok) or bool(self.jp_ps2 and self.jp_ps2.ok and self.ffmpeg.ok),
-                'ffmpeg': self.ffmpeg.ok, 'gpu': self.gpu.ok, 'pack': bool(self.pack), 'bin': bool(self.bin),
-                'addon': bool(self.addon)}
+                'ffmpeg': self.ffmpeg.ok, 'gpu': False, 'pack': bool(self.pack), 'bin': bool(self.bin),
+                'addon': bool(self.addon), 'wo3u_bgm': bool(self.checks['wo3u'] and self.checks['wo3u'].ok and self.checks['wo3u'].info.get('music')),
+                **{g: bool(self.checks[g] and self.checks[g].ok) for g in OTHER_GAMES}}
 
     def lines(self):
         out = []
-        for c in (self.pc, self.ps2, self.x360, self.jp, self.jp_ps2, self.empires, self.ffmpeg, self.gpu, self.fonts):
+        for c in (self.pc, self.ps2, self.x360, self.jp, self.jp_ps2, self.empires, *(self.checks[g] for g in OTHER_GAMES),
+                  self.ffmpeg, self.gpu if self.gpu.info.get('dw6tex') else None, self.fonts):     # the GPU run: for developers
             if c is not None:
                 out += c.lines()
         if self.pack:
@@ -291,6 +327,10 @@ def ini_set(path, section, key, value):
             keep.append(out[i])
             i += 1
         out = keep
+        if not ''.join(out).strip():
+            if os.path.exists(path):
+                os.remove(path)         # nothing but what the installer had put there
+            return
     with open(path, 'w', encoding='utf-8', newline='') as f:
         f.write(nl.join(out) + nl)
 
@@ -369,22 +409,55 @@ def remove_tree(path):
     os.rmdir(path)
 
 
+def background_flags():
+    """For converters: no window, and below normal priority, or lower when this program itself runs lower."""
+    if os.name != 'nt':
+        return 0
+    import ctypes
+    kernel = ctypes.WinDLL('kernel32')
+    kernel.GetPriorityClass.argtypes = [ctypes.c_void_p]
+    idle = kernel.GetPriorityClass(-1) == subprocess.IDLE_PRIORITY_CLASS
+    return subprocess.CREATE_NO_WINDOW | (0 if idle else subprocess.BELOW_NORMAL_PRIORITY_CLASS)
+
+
 def gb(n):
     return '%.1f GB' % (n / 1e9) if n >= 1e8 else '%.0f MB' % (n / 1e6)
 
 
 # ---------------------------------------------------------------------------------------------- the manager
+class Cancelled(Exception):
+    pass
+
+
 class Manager:
     def __init__(self, opts, log=print):
         self.o = opts
         self.log = log
         self.proc = None
         self.cancelled = False
-        self.on_progress = None     # callable(phase, done, total) for the window's meter: 'copy' and 'pack'
+        self.tell = lambda event, **values: None    # for mgr_jobs.py: 'plan' (components, mods), 'less' (phase), 'stage' (phase, title),
+        #                                 'progress' (phase, done, total), 'note' (text), 'wait' (text), 'left_out' (id, why)
+        self.build_these = []       # the mods that will have to be converted, for the plan
+        self.renew = None           # the mods of an install made by hand that this run makes anew (mgr_adopt.py)
+        self.short = False          # and of the PS2 content only the files they share
 
     def progress(self, phase, done, total):
-        if self.on_progress and (done == total or done % 25 == 0):
-            self.on_progress(phase, done, total)
+        if done == total or done % 25 == 0:
+            self.tell('progress', phase=phase, done=done, total=total)
+
+    def before_writing(self):
+        """Waits until the game is closed: Windows does not let anyone change the files of a running program."""
+        exe, told = os.path.join(self.o.game, 'DW6_WIN.exe'), False
+        while not self.cancelled:
+            try:
+                with open(exe, 'r+b'):
+                    return
+            except PermissionError:
+                if not told:
+                    self.log('the game is running, or its folder cannot be written to: waiting until it is closed')
+                    self.tell('wait', text='Close the game: its files are about to be changed.')
+                told = True
+                time.sleep(1)
 
     # -- selection ------------------------------------------------------------------------------------------
     def inputs(self):
@@ -394,11 +467,15 @@ class Manager:
         inp = inp or self.inputs()
         have = inp.have()
         ids = list(self.o.components if self.o.components is not None else C.defaults(have))
+        asked = set(ids) if self.o.components is not None else set()
         # The Japanese bank holds the PS2-only lines only when it is built on the PS2 English bank. With
         # Voices = Japanese, a bank without them leaves those lines silent (the voice id bound follows the
         # Japanese bank, voice_bank.cpp), so the two are kept in step with what is already installed.
         inst = self.installed()
         self.jp_notes = []
+        # what is there and stays as it is: installed by this version (or without its game now), and not asked for
+        kept = set() if self.o.again else {c for c in inst if c in C.BY_ID and c not in asked and C.BY_ID[c].build and (
+            inst[c] >= C.BY_ID[c].rev or C.missing_needs(C.BY_ID[c], have))}
         if 'ps2_voices' in ids and 'voice_jp' in inst and 'voice_jp' not in ids:
             if have.get('jp_any'):
                 ids.append('voice_jp')
@@ -407,9 +484,12 @@ class Manager:
                 self.jp_notes.append('the installed Japanese voices do not get the PS2 lines without the Japanese '
                                      'PC release or the Japanese PS2 disc: with Voices = Japanese those lines stay '
                                      'silent until Japanese voices are installed again')
-        sel, bad = C.resolve(ids, have)
+        if {'ps2_voices', 'voice_jp'} & set(ids):       # the one bank is made on top of the other
+            kept -= {'ps2_voices', 'voice_jp'}
+        self.kept = kept
+        sel, bad = C.resolve(ids, have, kept)
         if 'voice_jp' in ids and 'ps2_voices' in inst and 'ps2_voices' not in ids:
-            sel2, bad2 = C.resolve(ids + ['ps2_voices'], have)
+            sel2, bad2 = C.resolve(ids + ['ps2_voices'], have, kept)
             if any(c in bad2 and c not in bad for c in sel2):
                 bad['voice_jp'] = ('the PS2 voices are installed, so the Japanese bank is rebuilt with their lines: '
                                    'give the PS2 disc and ffmpeg too')
@@ -448,20 +528,49 @@ class Manager:
         return {'jp': bool(have.get('jp')), 'jp_ps2': bool(have.get('jp_ps2'))}
 
     def installed(self):
-        """The component ids recorded in the game folder's install.json (empty when there is none)."""
+        """{component: rev} recorded in the game folder's install.json (empty when there is none)."""
         g = self.o.game
         if not g or not os.path.isfile(os.path.join(g, STATE_DIR, STATE)):
-            return set()
+            return {}
         try:
-            return set(State(g).d['components'])
+            return {k: v.get('rev', 0) for k, v in State(g).d['components'].items()}
         except (OSError, ValueError):
-            return set()
+            return {}
 
     def build_command(self):
         py = sys.executable
         if os.path.basename(py).lower() == 'pythonw.exe' and os.path.isfile(os.path.join(os.path.dirname(py), 'python.exe')):
-            py = os.path.join(os.path.dirname(py), 'python.exe')      # the window runs under pythonw; the build needs stdout
+            py = os.path.join(os.path.dirname(py), 'python.exe')      # the build needs stdout
         return [py, '-u', '-I', '-X', 'utf8', os.path.join(TOOLS, 'build_all.py')]
+
+    def with_own(self):
+        """An install made by hand that was taken over: the first job that has to do with officers makes all of them anew, and the
+        files of the PS2 content they are drawn into (mgr_adopt.py)."""
+        st = State(self.o.game)
+        own, comps, mods = st.d.get('own'), self.o.components, self.o.mods
+        if not own or self.renew is not None or not (mods or comps is None or 'ps2_content' in comps):
+            return
+        self.renew = own['mods']
+        self.o.mods = [x.id for x in mgr_mods.MODS if x.id in {*(mods or ()), *self.renew}]
+        if comps is not None:
+            self.o.components = [*comps, *({'ps2_content'} - set(comps))]
+        new = st.d['components'].get('ps2_content', {}).get('rev') == C.BY_ID['ps2_content'].rev
+        self.short = not self.o.again and (new or comps is not None and 'ps2_content' not in comps)
+
+    def steps_of(self, sel):
+        """The build steps for the components `sel`."""
+        if not self.short or 'ps2_content' not in sel:
+            comps = C.build_components(sel, self.jp_ps2_have())
+            return [s.id for s in B.select(comps, None)] if comps else []
+        by, table = {s.id: s for s in B.steps()}, B.installed_by()
+        rest = C.build_components([c for c in sel if c != 'ps2_content'], self.jp_ps2_have())
+        want, todo = {s.id for s in B.select(rest, None)} if rest else set(), [B.step_of(rel, table) for rel in B.MOD_SHARED]
+        while todo:
+            step = todo.pop()
+            if step in by and step not in want:
+                want.add(step)
+                todo += by[step].deps
+        return [s for s in by if s in want]
 
     def build_argv(self, sel, plan=False):
         comps = C.build_components(sel, self.jp_ps2_have())
@@ -472,13 +581,14 @@ class Manager:
         jp_pc = {'voice_jp', 'voice_jp_pc', 'voice_jp_ps2', 'se_jp', 'se_jp_pc'} & set(comps)
         jp_ps2 = {'voice_jp_ps2', 'voice_jp_ps2only', 'voice_jp_ps2only_pc', 'se_jp', 'se_jp_ps2'} & set(comps)
         for flag, v in (('--ps2-iso', o.ps2), ('--x360-iso', o.x360), ('--jp-voices', o.jp if jp_pc else None),
-                        ('--ffmpeg', o.ffmpeg), ('--jp-ps2', o.jp_ps2 if jp_ps2 else None)):
+                        ('--ffmpeg', o.ffmpeg), ('--jp-ps2', o.jp_ps2 if jp_ps2 else None),
+                        ('--wo3u', o.wo3u), ('--dw8', o.dw8), ('--strikeforce', getattr(self, 'src', {}).get('strikeforce') or o.strikeforce)):
             if v:
                 argv += [flag, v]
-        if 'textures_gpu' in sel:
-            argv.append('--allow-gpu')
         if getattr(self, 'use_pack_art', False) and not plan:
             argv.append('--pack-art')
+        if self.short and 'ps2_content' in sel:
+            argv += ['--steps', ','.join(self.steps_of(sel))]
         if plan:
             argv.append('--plan')
         return argv
@@ -488,7 +598,7 @@ class Manager:
         the PS2 files allowed (as _copy decides), and it holds every file ui.art installs, each one matching the
         pack's size and sha256 (read now, so a damaged download builds the CPU art instead). Only .zip and folder
         parts are read this way; a .7z part would have to be unpacked first, so with one the CPU art is built."""
-        if 'textures_pack' not in sel or 'ps2_content' not in sel or 'textures_gpu' in sel or not inp.pack_parts:
+        if 'textures_pack' not in sel or 'ps2_content' not in sel or not inp.pack_parts:
             return False
         if not inp.have().get('ps2'):
             return False
@@ -513,6 +623,18 @@ class Manager:
             except (P.PackError, OSError, zipfile.BadZipFile):
                 return False
             if n != f['size'] or h.hexdigest() != f['sha256']:
+                return False
+        return True
+
+    def art_there(self, sel):
+        """True when _put would keep the hi-res art of an install that was taken over: every file is there as tested."""
+        if 'ps2_content' not in sel or self.o.force_replace:
+            return False
+        files, tested = State(self.o.game).d['files'], B.read_manifest()
+        for rel in pack_art_files():
+            path = os.path.join(self.o.game, 'mods', *rel.split('/'))
+            if files.get('mods/' + rel, {}).get('source') != 'adopted' or not os.path.isfile(path) or \
+                    I.sha256_file(path) != tested.get(rel, {}).get('sha256'):
                 return False
         return True
 
@@ -560,11 +682,14 @@ class Manager:
 
     def run_command(self, argv, on_line=None):
         self.failed_steps = []
+        if self.cancelled:
+            return 3
         self.log('$ ' + ' '.join('"%s"' % a if ' ' in a else a for a in argv[1:]))
         self.proc = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
                                      env=self.build_env(), cwd=REPO, encoding='utf-8', errors='replace',
-                                     creationflags=getattr(subprocess, 'BELOW_NORMAL_PRIORITY_CLASS', 0) |
-                                     getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+                                     creationflags=background_flags())
+        if self.cancelled:              # between the check above and here
+            self.cancel()
         for line in self.proc.stdout:
             line = line.rstrip('\n')
             if line.startswith('failed steps: '):
@@ -689,15 +814,14 @@ class Manager:
             tally(self._put(st, name, lambda t, src=src: shutil.copyfile(src, t), comp, 'bin', s.st_size,
                             '%d:%d' % (s.st_size, s.st_mtime_ns)))
         # 2. staged build output
-        gpu_ok = 'textures_gpu' in sel
         staged = self.staged_files(sel)
         self.log('copying %d built files into the game folder' % len(staged))
         for i, (rel, src, comp) in enumerate(staged):
             if self.cancelled:
-                break
+                raise Cancelled()
             s = os.stat(src)
             r = self._put(st, 'mods/' + rel, lambda t, src=src: shutil.copyfile(src, t), comp, 'build', s.st_size,
-                          '%d:%d' % (s.st_size, s.st_mtime_ns), gpu_rule=(B.file_class(rel) == 'gpu' and not gpu_ok))
+                          '%d:%d' % (s.st_size, s.st_mtime_ns), gpu_rule=B.file_class(rel) == 'gpu')
             tally(r)
             if r == 'kept':
                 self.log('  kept the existing hi-res %s (a CPU build would replace it)' % rel)
@@ -706,7 +830,7 @@ class Manager:
             self.progress('copy', i + 1, len(staged))
         # 3. texture pack
         if 'textures_pack' in sel and inp.pack_parts:
-            allow_ps2 = inp.have()['ps2'] and ('ps2_content' in sel or 'ps2_content' in st.d['components'])
+            allow_ps2 = 'ps2_content' in st.d['components'] or ('ps2_content' in sel and inp.have()['ps2'])
             art = set(pack_art_files())
             for part in inp.pack_parts:
                 part.prepare(self.o.work, self.log)
@@ -714,12 +838,20 @@ class Manager:
                 self.log('installing %s: %d files' % (part.label, len(part.files)))
                 for k, f in enumerate(part.files):
                     if self.cancelled:
-                        break
+                        raise Cancelled()
                     self.progress('pack', k + 1, len(part.files))
                     if f.get('ps2') and not allow_ps2:
                         n_skip += 1
                         continue
                     rel = P.safe_rel(f['path'])
+                    ent = st.d['files'].get('mods/' + rel)
+                    if ent and ent['component'] == 'textures_gpu' and os.path.exists(os.path.join(self.o.game, 'mods', *rel.split('/'))):
+                        tally('kept')           # made on this PC from the same picture (mgr_hd.py)
+                        continue
+                    if ent and ent['component'] == 'textures_pack' and rel.endswith('.dds') and ent.get('size', 0) > f['size'] and \
+                            os.path.exists(os.path.join(self.o.game, 'mods', *rel.split('/'))):
+                        tally('kept')           # an add-on to the pack brought it larger: whichever of the two goes in first
+                        continue
 
                     def write(t, part=part, f=f, rel=rel):
                         with part.open(rel) as src:
@@ -772,84 +904,180 @@ class Manager:
                     self.log('%s: [%s] %s=%s' % (name, sec, key, val))
         now = time.strftime('%Y-%m-%d %H:%M:%S')
         for cid in sel:
-            st.d['components'][cid] = {'installed': now}
+            old = st.d['components'].get(cid, {}) if self.short and cid == 'ps2_content' else {}        # most of it stays as it was
+            st.d['components'][cid] = {'installed': now, 'rev': old.get('rev', C.BY_ID[cid].rev)}
         st.save()
 
     # -- install --------------------------------------------------------------------------------------------
+    def left_out(self, failed):
+        """{component: why} for the failed build steps: theirs, and what needs them."""
+        comp = {s.id: C.BUILD_TO_COMPONENT.get(s.comp) for s in B.steps()}
+        out = {comp[f]: 'it could not be made (step %s)' % f for f in reversed(failed) if comp.get(f)}
+        for cid in list(out):
+            for d in C.dependents(cid):
+                out.setdefault(d, 'it needs "%s", which could not be made' % C.BY_ID[cid].title)
+        return out
+
     def install(self, on_line=None):
+        """The chosen components, then the mods. Exit codes: 0 done, 1 not everything (self.no: {id: why}), 2 nothing to begin
+        with, 3 cancelled."""
+        self.no = {}
+        self.with_own()
         sel, bad, inp = self.selection()
+        self.src = inp.sources()
         for line in inp.lines():
             self.log(line)
         if not inp.pc.ok:
             self.log('stopped: the PC game folder is not usable')
+            self.no['core'] = inp.pc.title
             return 2
-        if bad:
-            for cid, why in bad.items():
-                self.log('cannot install %s: %s' % (C.BY_ID[cid].title, why))
-            self.log('stopped: untick those components or provide what they need')
+        there = mgr_mods.Mods(self).on()        # those that are on already are put back as they are, whatever is missing now
+        why = self.mods_blocked([i for i in self.o.mods or [] if i not in there], inp, [*sel, *(self.o.mods or [])])
+        if bad or why:          # before the long build, not after it
+            self.no = {**bad, **why}
+            for cid, text in self.no.items():
+                self.log('cannot install %s: %s' % ((C.BY_ID.get(cid) or mgr_mods.BY_ID[cid]).title, text))
+                self.tell('left_out', id=cid, why=text)
+            self.log('stopped: nothing was changed. Leave those out or provide what they need')
             return 2
-        self.log('components: %s' % ', '.join(sel))
+        work = [c for c in sel if c not in self.kept]
+        if self.o.components == [] and 'core' in self.installed():
+            work = []               # only mods
+        if 'ps2_content' in work and 'textures_pack' in self.installed() and 'textures_pack' not in work and inp.pack:
+            work.append('textures_pack')        # its textures of the PS2 content were left out until now
+        self.log('components: %s' % (', '.join(work) or 'none'))
+        self.tell('plan', components=work, mods=self.build_these, steps=self.steps_of(work),
+                  larger=os.path.isdir(os.path.join(State(self.o.game).dir, 'taken_over')))
         if self.o.work and len(os.path.abspath(self.o.work)) > 150:
             self.log('WARNING: the work folder path is %d characters long; the converters add up to about 100 more, '
                      'close to the Windows limit of 260. Choose a shorter work folder if a step fails to write a file.'
                      % len(os.path.abspath(self.o.work)))
-        for n in getattr(self, 'jp_notes', []):
+        for n in getattr(self, 'jp_notes', []) if 'voice_jp' in work else ():
             self.log('note: ' + n)
-        why = self.mods_blocked(self.o.mods or [], inp, sel)
-        if why:                 # before the long build, not after it
-            for mid, text in why.items():
-                self.log('cannot install %s: %s' % (mgr_mods.BY_ID[mid].title, text))
-            self.log('stopped: nothing was changed. Untick that mod or provide what it needs')
-            return 2
+        rc = self.install_components(work, inp, on_line) if work else None
+        if rc in (2, 3) or rc == 1 and (not self.no or self.renew is not None and State(self.o.game).d.get('own')):
+            for cid, text in self.no.items():
+                self.tell('left_out', id=cid, why=text)
+            return rc
+        mods = mgr_mods.Mods(self)
+        had = mods.on() if rc is None else self.had
+        want = had if self.o.mods is None else self.o.mods
+        if want or had:
+            got = mods.resume(want, inp.checks, self.src, on_line, self.o.mod_options)
+            self.no.update(mods.failed)
+            if got == 3 and rc is not None:     # the clean files are in the game: put back what was on, from the kept builds
+                self.cancelled = False
+                mgr_mods.Mods(self).resume(had, inp.checks, {}, None)
+                self.cancelled = True
+            rc = got or rc
+        for cid, text in self.no.items():
+            self.tell('left_out', id=cid, why=text)
+        return self.sharpen(rc or 0)
+
+    def install_components(self, sel, inp, on_line=None):
+        """Build and copy `sel`. The mods are off afterwards; self.had has those that were on."""
+        self.had = []
         if inp.fonts.info.get('missing') and 'ps2_content' in sel:
             self.log('WARNING: fonts missing (%s): the Free Mode names, station banners and officer names of the '
                      'PS2 content will not be built. Install the fonts and run the install again.'
                      % ', '.join(inp.fonts.info['missing']))
+            self.tell('note', text='Windows fonts are missing (%s): some names and banners of the PS2 content stay as they are.'
+                      % ', '.join(inp.fonts.info['missing']))
         self.use_pack_art = self.pack_art(sel, inp)
         if self.use_pack_art:
             self.log('the texture pack holds all %d hi-res PS2 art files (checked): their CPU versions are not built'
                      % len(pack_art_files()))
+        elif self.art_there(sel):
+            self.use_pack_art = True
+            self.log('the %d hi-res PS2 art files are in the game already: their CPU versions are not built' % len(pack_art_files()))
+        self.tell('stage', phase='build', title='Converting')
         rc = 0 if self.o.skip_build else self.run_build(sel, on_line=on_line)
         if self.cancelled:
             self.log('cancelled during the build; the game folder was not changed')
             return 3
         failed = getattr(self, 'failed_steps', [])
         if failed and not self.o.partial:
-            self.log('build steps failed (%s): the game folder was not changed. The log is %s'
+            self.log('build steps failed (%s). The log is %s'
                      % (', '.join(failed), os.path.join(self.o.work, '.build_all', 'build.log')))
-            return 1
-        if rc and not failed:
+            self.no = {c: w for c, w in self.left_out(failed).items() if c in sel}
+            sel = [c for c in sel if c not in self.no]
+            if not [c for c in sel if C.BY_ID[c].build or c not in self.installed()]:
+                self.log('no component was changed')
+                self.had = mgr_mods.Mods(self).on()
+                return 1
+            for cid, text in self.no.items():
+                self.log('left out: %s: %s' % (C.BY_ID[cid].title, text))
+        elif rc and not failed:
             self.log('note: the verify pass listed files that are missing or differ from the tested build (see '
                      'above); what was built is installed')
+        self.before_writing()
+        if self.cancelled:
+            self.log('cancelled; the game folder was not changed')
+            return 3
         try:
-            had = self.suspend_mods()
+            self.had = self.suspend_mods()
         except OSError as ex:
-            self.log('the mods could not be taken off first (%s). Close the game and press Install again' % ex)
+            self.log('the mods could not be taken off first (%s). Close the game and install again' % ex)
             return 1
+        self.tell('stage', phase='copy', title='Copying into the game')
         try:
             st, counts = self.copy_into_game(sel, inp)
             self.patch(st, sel)
+            if self.renew is not None and 'ps2_content' in sel:
+                self.renew_own(st)
+        except Cancelled:
+            self.log('cancelled while copying: what is there is recorded, and the next install goes on from here')
+            st, counts = State(self.o.game), {}
         except (OSError, RuntimeError, P.PackError) as ex:
             self.log('copying into the game stopped: %s: %s' % (type(ex).__name__, ex))
-            self.log('what was copied so far is recorded; fix the cause and press Install again, or Uninstall')
-            if had:
-                self.log('the mods (%s) are off until then' % ', '.join(mgr_mods.BY_ID[i].title for i in had))
+            self.log('what was copied so far is recorded; fix the cause and install again, or uninstall')
+            self.tell('note', text='Copying into the game stopped: %s' % ex)
+            if self.had:
+                self.log('the mods (%s) are off until then' % ', '.join(mgr_mods.BY_ID[i].title for i in self.had))
             return 1
+        if self.cancelled:
+            if self.had:
+                self.cancelled = False
+                mgr_mods.Mods(self).resume(self.had, inp.checks, {}, None)
+                self.cancelled = True
+            return 3
         self.log('installed: %s' % ', '.join('%s %d' % kv for kv in sorted(counts.items())) if counts else 'installed')
         self.log('uninstall record: %s' % st.path)
-        rc = 1 if counts.get('damaged') or self.cancelled else 0
+        rc = 1 if counts.get('damaged') or self.no else 0
+        if counts.get('damaged'):
+            self.no['textures_pack'] = '%d files of the pack are damaged: download it again' % counts['damaged']
         if 'hdr' in sel and not I.reshade_present(self.o.game):
             self.log('note: the HDR add-on is installed, ReShade is not: get ReShade with full add-on support from '
-                     '%s (choose DW6_WIN.exe and Direct3D 9), then press Install again so its menu follows the '
+                     '%s (choose DW6_WIN.exe and Direct3D 9), then install again so its menu follows the '
                      'controller. Until then the game runs in SDR.' % I.RESHADE_URL)
+            self.tell('note', text='HDR needs ReShade "with full add-on support", a free download from reshade.me (choose DW6_WIN.exe and Direct3D 9).')
         if rc == 0 and not self.o.keep_work:
             self.cleanup_after_install(st)
         elif rc:
-            self.log('the work files are kept, so pressing Install again resumes where it stopped')
-        want = had if self.o.mods is None else self.o.mods
-        if (want or had) and not self.cancelled:
-            rc = mgr_mods.Mods(self).resume(want, inp.empires, on_line, self.o.mod_options) or rc
+            self.log('the work files are kept, so installing again resumes where it stopped')
         return rc
+
+    def renew_own(self, st):
+        """The shared files are clean now: the officers of the earlier install go, and stay on the wish list until this run or the
+        next one has made them again. Copies of their files are in taken_over."""
+        for rel in B.MOD_SHARED:
+            ent = st.d['files'].get('mods/' + rel)
+            if not ent or ent.get('source') == 'adopted':
+                raise RuntimeError('mods/%s was not made again' % rel)
+        for rel, ent in list(st.d['files'].items()):
+            if not ent['component'].startswith(mgr_adopt.OWN):
+                continue
+            dst = os.path.join(self.o.game, *rel.split('/'))
+            if rel == 'mods/' + mgr_mods.S.TREE:            # this one only ever gets longer
+                st.d.setdefault('mod_files', {})[mgr_mods.S.TREE] = {'base': False, 'mod': mgr_mods.SHARED, 'size': ent['size'],
+                                                                     'sha256': I.sha256_file(dst)}
+            elif os.path.exists(dst):
+                os.remove(dst)
+                mgr_mods.Mods.drop_empty(os.path.dirname(dst), self.o.game)
+            del st.d['files'][rel]
+        st.d['mods_busy'] = self.renew
+        st.d.pop('own')
+        st.save()
 
     # -- mods (the Mods tab) --------------------------------------------------------------------------------
     def mods_blocked(self, ids, inp, coming=()):
@@ -857,7 +1085,7 @@ class Manager:
         if not ids:
             return {}
         mods = mgr_mods.Mods(self)
-        out = {i: mods.why_not(mgr_mods.BY_ID[i], inp.empires, inp.ffmpeg, coming) for i in ids}
+        out = {i: mods.why_not(mgr_mods.BY_ID[i], inp.checks, coming) for i in ids}
         return {i: why for i, why in out.items() if why}
 
     def suspend_mods(self):
@@ -874,13 +1102,24 @@ class Manager:
             return 2
         mods = mgr_mods.Mods(self)
         ids = mods.on() if self.o.mods is None else self.o.mods
-        why = self.mods_blocked(ids, inp)
+        why = self.mods_blocked(ids, inp, ids)
         if why:
             for mid, text in why.items():
                 self.log('cannot install %s: %s' % (mgr_mods.BY_ID[mid].title, text))
             self.log('stopped: nothing was changed')
             return 2
-        return mods.apply(ids, self.o.mod_options, inp.empires, on_line)
+        return self.sharpen(mods.apply(ids, self.o.mod_options, inp.sources(), on_line))
+
+    def sharpen(self, code):
+        """After the mods went in: their pictures through Real-ESRGAN, for a player who has the two programs. Whatever comes of it, the
+        install stands, with the pictures as the converters draw them. Returns the exit code of the install."""
+        mods = mgr_mods.Mods(self)
+        if not self.cancelled and mods.on() and mods.st.d.get('mods_busy') is None and I.check_gpu().ok:
+            try:
+                mods.sharpen()
+            except (OSError, RuntimeError, ValueError, KeyError, struct.error) as ex:
+                self.log('the pictures of the added officers stay as they are: %s: %s' % (type(ex).__name__, ex))
+        return code
 
     def cleanup_after_install(self, st):
         """After a successful install the work and staging folders are temporary: keep the build log next to the
@@ -907,14 +1146,14 @@ class Manager:
         dw, ds = default_paths(game)
         st = st or (State(game) if os.path.isfile(os.path.join(sdir, STATE)) else None)
         rec = (st.d.get('folders') if st else None) or {}
-        cands = [('work', dw), ('staging', ds)] + [(k, v) for k in ('work', 'staging')
+        cands = [('work', dw), ('staging', ds), ('work', os.path.join(sdir, HD_DIR))] + [(k, v) for k in ('work', 'staging')
                                                   for v in (rec.get(k), getattr(self.o, k)) if v]
         targets = []
         for label, p in cands:
             p = os.path.abspath(p)
             if is_under(p, sdir):
                 top = os.path.relpath(p, sdir).split(os.sep)[0]
-                if top not in (WORK_DIR, STAGING_DIR):
+                if top not in (WORK_DIR, STAGING_DIR, HD_DIR):
                     continue
                 p = os.path.join(sdir, top)
             elif not os.path.isfile(os.path.join(p, OWNED_MARK)):
@@ -944,7 +1183,13 @@ class Manager:
             except OSError as ex:
                 self.log('%s folder NOT deleted (%s): %s' % (label, ex, p))
 
-    def uninstall(self, components=None):
+    def uninstall(self, components=None, mods=()):
+        """components: None is everything. mods: these go too, with the files kept of them; so do all that need the PS2 content
+        when that goes."""
+        self.before_writing()
+        if self.cancelled:
+            return 3
+        self.tell('stage', phase='remove', title='Removing')
         st = State(self.o.game)
         if not os.path.exists(st.path):
             self.log('nothing recorded: %s does not exist' % st.path)
@@ -959,12 +1204,21 @@ class Manager:
             target |= set(C.dependents(cid)) & allc
         if 'core' in target:
             target = allc
+        if 'ps2_content' in target and State(self.o.game).d.get('own'):     # officers put in by hand go with it: they cannot be told apart
+            target |= {c for c in allc if c.startswith(mgr_adopt.OWN)}
         game = self.o.game
         had = self.suspend_mods()           # the clean files first: the components own those
+        with_ps2 = mgr_mods.Mods(self).leave_with_ps2(had) if 'ps2_content' in target else ()
+        gone = [i for i in had if i in mods or i in with_ps2]
+        gone += [i for i in mgr_mods.dependents(gone) if i in had]
+        left = [i for i in had if i not in gone]
         st = State(game)
+        if 'ps2_content' in target and st.d.pop('own', None):
+            target |= {v['component'] for v in st.d['ini'].values() if v['component'].startswith('mod:')}
         removed = restored = handed = 0
-        dirs = set()
-        for rel, ent in sorted(st.d['files'].items()):
+        dirs, count = set(), len(st.d['files'])
+        for i, (rel, ent) in enumerate(sorted(st.d['files'].items())):
+            self.progress('remove', i + 1, count)
             dst = os.path.join(game, *rel.split('/'))
             under = ent.get('under')
             keep_for = ent.get('stands_for')
@@ -1013,6 +1267,13 @@ class Manager:
         for k, v in list(st.d['ini'].items()):
             if v['component'] in target:
                 name, sec, key = split_record_key(k)
+                heir = next((c for c in st.d['components'] if c not in target and c in C.BY_ID
+                             and (name, sec, key) in [e[:3] for e in C.ini_entries(c)]), None) or \
+                    next(('mod:' + m.id for m in mgr_mods.MODS if m.id in left and (name, sec) == (C.INI, mgr_mods.CONTENT)
+                          and key in m.turns_on), None)
+                if heir:                    # another component needs it (the outfits share one key)
+                    v['component'] = heir
+                    continue
                 ini = os.path.join(game, name)
                 if os.path.exists(ini):
                     ini_set(ini, sec, key, v['before'])
@@ -1046,22 +1307,45 @@ class Manager:
             else:
                 self.remove_work_folders(st)
             os.remove(st.path)
-            if os.path.exists(st.journal):
-                os.remove(st.journal)
+            for p in (st.journal, os.path.join(st.dir, 'last_build.log')):      # the log of the last build is of no use any more
+                if os.path.exists(p):
+                    os.remove(p)
             for sub in ('backup', 'layers'):
                 for dp, dn, fn in os.walk(os.path.join(st.dir, sub), topdown=False):
                     if not fn and not os.listdir(dp):
                         os.rmdir(dp)
             if os.path.isdir(st.dir) and not os.listdir(st.dir):
                 os.rmdir(st.dir)
-        gone = sorted(target) + [i for i in had if whole]
-        self.log('uninstalled %s: %d files removed, %d originals restored' % (', '.join(gone), removed, restored))
+        self.log('uninstalled %s: %d files removed, %d originals restored' % (
+            ', '.join(sorted(target) + [i for i in had if whole or i in gone]), removed, restored))
         if handed:
             self.log('kept %d hi-res PS2 art files of the texture pack: the PS2 content uses them (no other copy was '
                      'built); they go when the PS2 content is uninstalled' % handed)
         if had and not whole:
-            return mgr_mods.Mods(self).resume(had, I.check_empires(self.o.empires) if self.o.empires else None)
+            m = mgr_mods.Mods(self)
+            rc = m.resume([i for i in had if i not in gone])
+            m.drop(gone)
+            return rc
         return 0
+
+    def remove_mods(self, ids):
+        """Only mods: out of the game, with the files kept of them. The rest is put together again without them."""
+        if State(self.o.game).d.get('own'):
+            text = ('The officers of this install were put in by hand and share files. Press "Update now" on the page Play '
+                    'first: then the launcher knows each of them.')
+            self.log('stopped: ' + text)
+            self.tell('note', text=text)
+            return 2
+        self.before_writing()
+        if self.cancelled:
+            return 3
+        self.tell('stage', phase='remove', title='Removing')
+        m = mgr_mods.Mods(self)
+        ids = [*ids, *mgr_mods.dependents(ids)]
+        rc = m.apply([i for i in m.on() if i not in ids], chosen=False)
+        if not rc:
+            m.drop(ids)
+        return rc
 
     def status(self):
         st = State(self.o.game)
@@ -1079,6 +1363,8 @@ class Manager:
                 out.append('  %-14s %5d files %9.1f MB, %d originals backed up  (%s)' % (
                     cid, n, s / 2 ** 20, b, st.d['components'].get(cid, {}).get('installed', '?')))
         out += mgr_mods.Mods(self).lines()
+        if st.d.get('own'):
+            out.append('  put in by hand, not yet made anew: %s' % ', '.join(st.d['own']['mods']))
         for k, v in st.d['ini'].items():
             out.append('  ini %s (before: %s)' % (k, v['before']))
         if st.d.get('laa'):

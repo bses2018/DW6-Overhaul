@@ -1,0 +1,9 @@
+// Six made-up rows for slot42_guests.h, up to its end: cl /DDW6OV_TEST_GUESTS.
+// They show that a further officer is a row and nothing else. All use Orochi's files and setting. Wu gets one more than
+// its 16 places, and one officer comes after the 52nd cell of the lists. 51 and 56 have voices of their own.
+    {&DW6OV_Settings::orochi, "test51", "Test 51", L"orochi", L"chara42.lzp", 4, 1, 68, {160, 161, 163}, nullptr, {"Test A", "Test B", "Test C"}, 62, 62, 43, {9, 44, 0, 0}, 0.5f, 332, 0.0f, {}, 1 | kMovesOwnVoice, {false, 3, {-48.0f, -4.0f, -15.0f, 255.0f, 8.0f, 90.0f}}},
+    {&DW6OV_Settings::orochi, "test52", "Test 52", L"orochi", L"chara42.lzp", 39, 1, 69, {160, 161, 163}, nullptr, {"Test A", "Test B", "Test C"}, kOwnSheet, kOwnSheet, kOwnSheet, {9, 44, 0, 0}, 0.5f, 333, 0.0f, {}, 2, {false, 3, {-48.0f, -4.0f, -15.0f, 255.0f, 8.0f, 90.0f}}},
+    {&DW6OV_Settings::orochi, "test53", "Test 53", L"orochi", L"chara42.lzp", 6, 1, 70, {160, 161, 163}, nullptr, {"Test A", "Test B", "Test C"}, 62, 62, 43, {9, 44, 0, 0}, 0.5f, 332, 0.0f, {}, 3, {true, 3, {-48.0f, -4.0f, -15.0f, 255.0f, 8.0f, 90.0f}}},
+    {&DW6OV_Settings::orochi, "test54", "Test 54", L"orochi", L"chara42.lzp", 7, 0, 71, {160, 161, 163}, nullptr, {"Test A", "Test B", "Test C"}, kOwnSheet, kOwnSheet, kOwnSheet, {9, 44, 0, 0}, 0.5f, 333, 0.0f, {}, 4, {false, 3, {-48.0f, -4.0f, -15.0f, 255.0f, 8.0f, 90.0f}}},
+    {&DW6OV_Settings::orochi, "test55", "Test 55", L"orochi", L"chara42.lzp", 9, 2, 72, {160, 161, 163}, nullptr, {"Test A", "Test B", "Test C"}, 62, 62, 43, {9, 44, 0, 0}, 0.5f, 332, 0.0f, {}, 5, {false, 3, {-48.0f, -4.0f, -15.0f, 255.0f, 8.0f, 90.0f}}},
+    {&DW6OV_Settings::orochi, "test56", "Test 56", L"orochi", L"chara42.lzp", 16, 0, 73, {160, 161, 163}, nullptr, {"Test A", "Test B", "Test C"}, kOwnSheet, kOwnSheet, kOwnSheet, {9, 44, 0, 0}, 0.5f, 333, 0.0f, {}, 6 | kMovesOwnVoice, {false, 3, {-48.0f, -4.0f, -15.0f, 255.0f, 8.0f, 90.0f}}},

@@ -41,12 +41,14 @@ GROUPS = ('textures', 'renbu_aura', 'ps2art', 'movie254')
 
 README = '''%(title)s, version %(version)s
 
-Easiest: point the DW6 Overhaul Manager at this zip (Texture pack). It checks every file, backs up what it
-replaces, can uninstall, and adds the files in ps2_only\\ when you have installed the PS2 content.
+Easiest: start "DW6 Overhaul.exe", open the page HD pack and choose this zip. It checks every file and can take them
+out again.%(ps2_auto)s%(note)s
 
 By hand: extract the mods folder of this zip into the game folder (the folder with DW6_WIN.exe), so the files
 land in <game>\\mods\\. The overhaul (dinput8.dll) must be installed; texture loading is on by default.
-Only if you have the PS2 content installed: also copy ps2_only\\mods into the game folder. Without the PS2
+%(ps2_hand)s'''
+PS2_AUTO = ' It adds the files in ps2_only\\ when you have installed the PS2 content.'
+PS2_HAND = '''Only if you have the PS2 content installed: also copy ps2_only\\mods into the game folder. Without the PS2
 content, leave ps2_only out (those files replace menus that only the PS2 content uses).
 '''
 
@@ -124,6 +126,7 @@ def main(argv=None):
     ap.add_argument('--pack', default='dw6-overhaul-hires')
     ap.add_argument('--title', default='DW6 Overhaul hi-res textures')
     ap.add_argument('--version', default='1')
+    ap.add_argument('--note', default='', help='one more paragraph for the README of the zip')
     ap.add_argument('--store', action='store_true', help='no compression (faster; DDS shrinks about 10-30%% with deflate)')
     ap.add_argument('--list', action='store_true')
     a = ap.parse_args(argv)
@@ -161,7 +164,9 @@ def main(argv=None):
         comp = zipfile.ZIP_STORED if a.store else zipfile.ZIP_DEFLATED
         with zipfile.ZipFile(zp + '.part', 'w', compression=comp, allowZip64=True) as z:
             z.writestr(P.MANIFEST, json.dumps(man, indent=1))
-            z.writestr('README.txt', README % {'title': a.title, 'version': a.version})
+            z.writestr('README.txt', README % {'title': a.title, 'version': a.version, 'note': '\n\n' + a.note if a.note else '',
+                                              'ps2_auto': PS2_AUTO if any(t for _r, t in files) else '',
+                                              'ps2_hand': PS2_HAND if any(t for _r, t in files) else ''})
             for rel, ps2 in files:
                 z.write(os.path.join(a.mods, *rel.split('/')), (P.PS2_ROOT if ps2 else 'mods/') + rel)
         os.replace(zp + '.part', zp)

@@ -56,6 +56,14 @@ PC_CSV = os.path.join(ROOT, 'extracted', 'lists', 'pc.csv')
 REPO = os.path.abspath(os.path.join(HERE, '..', '..'))                   # code checkout (build/, external/)
 DW6TEX = os.environ.get('DW6TEX') or os.path.join(REPO, 'build', 'x86', 'Release', 'dw6tex.exe')
 ESRGAN = os.environ.get('DW6_ESRGAN') or os.path.join(REPO, 'external', 'realesrgan', 'realesrgan-ncnn-vulkan.exe')
+TEX_JOBS = max(1, int(os.environ.get('DW6_TEX_JOBS') or 1))              # dw6tex processes side by side
+ONLY = None             # hd_pack.py: the keys to work on, a set; None is all
+
+
+def tool_cmd(path=None):
+    """The texture tool as the first words of a command: dw6tex.exe, or the launcher, which has the same tool built in."""
+    path = path or DW6TEX
+    return [path] if os.path.basename(path).lower().startswith('dw6tex') else [path, '--texture-tool']
 
 FMT = {0x01: 'rgba8', 0x06: 'dxt1', 0x07: 'dxt3', 0x08: 'dxt5'}
 # G1T 0x01 is named rgba8 in the repo, but the exe creates it as D3DFMT_A8R8G8B8 (table 0x70E2F0[1] = 21) and
@@ -91,6 +99,8 @@ CATS = collections.OrderedDict([
     ('mount_siege',  dict(desc='horses/beasts/siege action/unit H*/B*/A*', scale=2, scale_nolaa=2,
                           model='realesrgan-x4plus', alpha='filter', pad=0)),
     ('weapon',       dict(desc='weapons action/weapon', scale=4, scale_nolaa=2,
+                          model='realesrgan-x4plus', alpha='filter', pad=0)),
+    ('added',        dict(desc='added officers, outfits, weapons and horses', scale=2, scale_nolaa=1,
                           model='realesrgan-x4plus', alpha='filter', pad=0)),
     ('item',         dict(desc='items action/item/item.bin2', scale=2, scale_nolaa=2,
                           model='realesrgan-x4plus', alpha='filter', pad=0)),
@@ -177,6 +187,8 @@ def category(path):
         return 'ui_minimap'
     if name in ('ascii.lzp', 'name_e.lzp'):
         return 'ui_font'
+    if p.split('/')[0] in ('guests', 'outfits', 'movesets', 'mythic', 'horses'):
+        return 'added' if name.endswith(('.g1t', '.g1m')) else 'other'
     if p.startswith('ui/'):
         return 'ui_menu'
     return 'other'
@@ -543,14 +555,32 @@ def dw6tex_batch(jobs, tag):
     if not os.path.exists(DW6TEX):
         raise SystemExit('build the tool first: cmake --build build/x86 --config Release --target dw6tex')
     os.makedirs(os.path.join(OUT, 'jobs'), exist_ok=True)
-    path = os.path.join(OUT, 'jobs', tag + '.txt')
-    with open(path, 'w', newline='\n') as f:
-        for j in jobs:
-            f.write('\t'.join(str(a) for a in j) + '\n')
-    res = subprocess.run([DW6TEX, 'batch', path], capture_output=True, text=True)
-    if res.stderr:
-        sys.stderr.write(res.stderr)
-    return res.stdout.splitlines()
+    n = min(TEX_JOBS, len(jobs)) or 1
+    parts, run = [jobs[len(jobs) * i // n:len(jobs) * (i + 1) // n] for i in range(n)], []
+    code = 'mbcs' if os.name == 'nt' else 'utf-8'           # the tool opens files by the names of the system's code page
+    for i, part in enumerate(parts):
+        path = os.path.join(OUT, 'jobs', tag + ('.%d' % i if i else '') + '.txt')
+        with open(path, 'w', newline='\n', encoding=code) as f:
+            for j in part:
+                # below the project folder by relative names: that one may have letters the code page lacks
+                f.write('\t'.join(os.path.relpath(a, ROOT) if isinstance(a, str) and under_root(a) else str(a) for a in j) + '\n')
+        out = open(path + '.out', 'w+b')        # not a pipe: nobody reads the others while one is waited for
+        run.append((out, subprocess.Popen([*tool_cmd(), 'batch', os.path.relpath(path, ROOT)], cwd=ROOT, stdout=out,
+                                          stderr=subprocess.PIPE, stdin=subprocess.DEVNULL)))
+    lines = []
+    for out, p in run:
+        err = p.communicate()[1]
+        if err:
+            sys.stderr.write(err.decode(code, 'replace'))
+        with out:
+            out.seek(0)
+            lines += out.read().decode(code, 'replace').splitlines()
+        os.remove(out.name)
+    return lines
+
+
+def under_root(path):
+    return os.path.isabs(path) and os.path.normcase(path).startswith(os.path.normcase(os.path.join(ROOT, '')))
 
 
 def pick(recs, cats, limit):
@@ -560,7 +590,7 @@ def pick(recs, cats, limit):
     for r in recs:
         if r['key'] in seen or (r['source'] == 'port' and not r['new']):
             continue
-        if cats and r['cat'] not in cats:
+        if cats and r['cat'] not in cats or ONLY is not None and r['key'] not in ONLY:
             continue
         if limit and per[r['cat']] >= limit:
             continue

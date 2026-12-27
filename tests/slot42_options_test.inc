@@ -1,4 +1,4 @@
-// Part 4 of slot42_test.cpp: the settings of Meng Huo (menghuo_level50, menghuo_unlock_in_battle), and the slot
+// Part 4 of slot42_test.cpp: the settings of Meng Huo (menghuo_unlock_in_battle), and the slot
 // switched off. Each runs in a process of its own, because the settings are read once at the install.
 
 // save_guests.dat written by hand, so that the layout of existing files is what gets tested.
@@ -24,10 +24,6 @@ static GuestSave MakeGuests(uint32_t skills_lo, uint32_t skills_hi, uint32_t tit
   return g;
 }
 static std::vector<uint8_t> GuestsOnDisk() { return Load((g_dir + L"save_guests.dat").c_str()); }
-static bool Maxed(const uint8_t* r) {
-  return *reinterpret_cast<const uint64_t*>(r) == 0x1FFFFFFFFFFFFull && r[0x90] == 153 && r[0x94] == 49 &&
-         *reinterpret_cast<const uint32_t*>(r + 0x98) == 99999;
-}
 
 static void MakeDummyFiles() {
   for (const wchar_t* d : {L"mods", L"mods\\guests", L"mods\\guests\\menghuo", L"mods\\action", L"mods\\action\\weapon",
@@ -60,15 +56,15 @@ static std::vector<uint32_t> UnlockSearch() {
   return out;
 }
 
-static void OptionsTest(const std::vector<uint8_t>& save, bool level50, bool in_battle, const wchar_t* real_guests) {
-  std::printf("options: level 50 %d, unlock in battle %d\n", level50, in_battle);
+static void OptionsTest(const std::vector<uint8_t>& save, bool in_battle, const wchar_t* real_guests) {
+  std::printf("options: unlock in battle %d\n", in_battle);
   g_code = static_cast<uint8_t*>(VirtualAlloc(nullptr, 4096, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE));
   Jump(reinterpret_cast<uint8_t*>(0x42C855), &ToExit);
   for (int c = 17; c < 41; ++c) live[0xB58 + c * 0xA8 + 0xA4] = 0;
   const auto stock = UnlockSearch();
   MakeDummyFiles();
-  g_settings.menghuo_level50 = level50;
   g_settings.menghuo_unlock_in_battle = in_battle;
+  InstallMovesets();
   InstallSlot42();
   CHECK(dw6::game::Slot42ContentActive());
   if (!Slot42Records()) return;
@@ -76,14 +72,14 @@ static void OptionsTest(const std::vector<uint8_t>& save, bool level50, bool in_
   *reinterpret_cast<uint8_t**>(0x75C600) = live;
   const auto load = [&] {
     std::memcpy(staging, save.data(), kSize);
-    Slot42OnSaveRead(staging);
+    ReadSave();
     DoLoad();
     CHECK(!std::memcmp(Slot42Records(), save.data() + 0xB58, 41 * 0xA8));  // the others: never touched
   };
   const auto store = [&] {
     DoStore();
     CHECK(!std::memcmp(staging, save.data(), kSize));  // save.dat: never touched
-    Slot42OnSaveWritten(staging);
+    WriteSave();
     return GuestsOnDisk();
   };
 
@@ -93,15 +89,15 @@ static void OptionsTest(const std::vector<uint8_t>& save, bool level50, bool in_
     reinterpret_cast<void(__stdcall*)(void*)>(0x60E330)(s);
     Slot42OnNewSave(s);
   }
-  CHECK(his[0xA4] == !in_battle && Maxed(his) == level50);
+  CHECK(his[0xA4] == !in_battle);
   load();
-  CHECK(his[0xA4] == !in_battle && Maxed(his) == level50);
+  CHECK(his[0xA4] == !in_battle);
 
-  // An early record, locked: raised in memory only. What he earns elsewhere in the record is kept.
+  // An early record, locked. What he earns is kept.
   auto g = MakeGuests(0x305, 0, 4, 0, 0, 3, false);
   load();
-  CHECK(his[0xA4] == !in_battle && Maxed(his) == level50);
-  if (!level50) CHECK(!std::memcmp(his, g.record(), 0xA4));
+  CHECK(his[0xA4] == !in_battle);
+  CHECK(!std::memcmp(his, g.record(), 0xA4));
   his[0x20] = 0x99;
   auto disk = store();
   CHECK(disk.size() == 1424 && disk[0x4C + 0x20] == 0x99);
@@ -112,12 +108,12 @@ static void OptionsTest(const std::vector<uint8_t>& save, bool level50, bool in_
   for (int k = 0; k < 2; ++k) {
     g = MakeGuests(0x305, 0, 40, k ? 12 : 0, k ? 5000 : 0, 3, k == 0);
     load();
-    CHECK(his[0xA4] == 1 && Maxed(his) == level50);
+    CHECK(his[0xA4] == 1);
     disk = store();
     CHECK(!std::memcmp(&disk[0x4C], g.record(), 0xA4) && disk[0x4C + 0xA4] == 1);
   }
 
-  // A level 50 record is his own: not raised, not lowered, and points spent or won are saved.
+  // A record of level 50: points spent or won are saved.
   g = MakeGuests(0xFFFFFFFF, 0x1FFFF, 154, 49, 99999, 1557, true);
   load();
   CHECK(!std::memcmp(his, g.record(), 0xA8));
@@ -179,7 +175,7 @@ static void OptionsTest(const std::vector<uint8_t>& save, bool level50, bool in_
     Commit(src, result, options);
     CHECK(his[0xA4] == 1);
     DoStore();
-    Slot42OnSaveWritten(staging);
+    WriteSave();
     CHECK(GuestsOnDisk()[0x4C + 0xA4] == 1);
     load();
     CHECK(his[0xA4] == 1);
@@ -194,9 +190,11 @@ static void SlotOffTest(const std::vector<uint8_t>& units) {
   auto* image = reinterpret_cast<uint8_t*>(0x401000);
   constexpr size_t kCode = 0x774000 - 0x401000;
   const std::vector<uint8_t> before(image, image + kCode);
+  InstallMovesets();
   InstallSlot42();
   CHECK(!Slot42Records() && !std::memcmp(before.data(), image, kCode));
   MakeDummyFiles();
+  InstallMovesets();
   InstallSlot42();
   CHECK(!Slot42Records() && !dw6::game::Slot42ContentActive());
   size_t changed = 0;

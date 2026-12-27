@@ -1198,11 +1198,15 @@ int Run(const std::vector<std::string>& argv) {
 
 }  // namespace
 
-int main(int argc, char** argv) {
-  std::vector<std::string> v(argv + 1, argv + argc);
+// The launcher has this file built in, for "DW6 Overhaul.exe --texture-tool ..." (launcher/src/main.cpp).
+int TextureTool(const std::vector<std::string>& argv) {
   try {
-    return Run(v);
+    return Run(argv);
   } catch (int) {
     return 2;
   }
 }
+
+#ifndef DW6TEX_BUILT_IN
+int main(int argc, char** argv) { return TextureTool(std::vector<std::string>(argv + 1, argv + argc)); }
+#endif

@@ -72,6 +72,7 @@ This is **not** a whole-file copy of PS2 1461, because the PC rows sit one highe
 - **Page 0, the scenario text.** `0x5AB44E mov eax,[edi]`. Stock entries 0-44 are the story scenarios and 45-49 the challenge rules. **The PS2 has no loading text** (`scenario_port.md` section 4).
 - **Pages 1-2, the bios.** `0x5AB57A mov eax,[edi+ebx*4+4]` / `0x5AB57E add eax,0x32`, so the index is `50 + character`. The six characters already have PC bios: 70 Zhang He, 72 Cao Pi, 73 Taishi Ci, 77 Ling Tong, 80 Ma Chao, 90 Yue Ying. This relies on the DLL writing the row's *character* (not the row) to `flow+0x69C` (`engine_extension.md` "Row → character indirection").
 - Entry 91 is "From OFFICERS".
+- **The added officers (41 and up)** would get entries 91 and up: the texts of battles 51-63 below. Seen in play on 2026-12-26 (Orochi with a piece of Taishi Ci's story). `src/game/officer_texts.cpp` gives them descriptions of our own at `0x5AB57E`; `tests/officer_texts_test.cpp`. Warriors Orochi 3 has no such texts: its English archive (36,200 entries) holds narration, dialogue and stage goals only (the texts of 100 characters and more that name one of the ten were searched). The game's own encyclopedia names Meng Huo and Jiang Wei only in its battles. The texts name no weapon that depends on the chosen moveset.
 - **New layout (105 entries).**
   - 0-91: PC;
   - 92-104: PC scenarios 51-63. The DLL cave C-LOADTXT (`0x5AB44E`, in `ps2content.cpp`) maps scenario s in 51-63 to 92 + s − 51. The cave matches this file.

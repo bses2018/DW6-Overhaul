@@ -69,6 +69,12 @@ float g_fog_end_stock[3];
 
 // --- stage (S1-S4) ----------------------------------------------------------
 constexpr uintptr_t kStageCall = 0x4905E6;  // E8 rel32 -> FUN_00487A70
+// Ground detail (draw_distance.md s11). The layer textures are drawn within R cells of 250 units round the camera; past
+// that the ground is one baked picture. R is a constant of the ground's constructor, which runs after kStageCall in
+// every battle load; its readers (0x4ABF4A, 0x4AEB8B, 0x4AEBAD) take it from the object. The window must fit into the
+// fixed 5 x 5 patches of 32 cells, so 64 is the most. The picture starts to show kFade cells before the end (stock 5).
+constexpr uintptr_t kGroundCells = 0x48FB34;  // C7 46 20 1E 00 00 00  mov dword [esi+0x20], 30
+constexpr uintptr_t kGroundFade = 0x4AEB8E;   // 83 C0 FA              add eax, -6 (not used in split screen)
 constexpr uintptr_t kQuadCamera = 0x487A70;
 uintptr_t g_quad_camera = kQuadCamera;
 // Quadtree cell fill (draw_distance.md s10.1). FUN_004880D0 rasterises the view triangle onto 32x32 cells of
@@ -443,6 +449,16 @@ __declspec(naked) void Thunk_CreateUnit() {
   }
 }
 
+bool g_ground_ok = false;
+
+void SetGroundDetail(uint32_t level) {
+  if (!g_ground_ok) return;
+  static const uint32_t kCells[3] = {30, 45, 62};
+  static const int8_t kFade[3] = {-6, -13, -21};
+  hooks::WriteMemory(reinterpret_cast<void*>(kGroundCells + 3), &kCells[level], 4);
+  hooks::WriteMemory(reinterpret_cast<void*>(kGroundFade + 2), &kFade[level], 1);
+}
+
 float* F(uint8_t* scene, uint32_t off) { return reinterpret_cast<float*>(scene + off); }
 
 // Returns the quadtree far distance to use (f32 bits), or 0 to keep the pushed one.
@@ -471,6 +487,7 @@ uint32_t __cdecl ApplyStageDistances(uint8_t* scene, uint32_t split) {
   const uint32_t level = dd >= 2.5f ? 2 : dd >= 1.5f ? 1 : 0;
   g_fill_cells = 0;
   SetArenaSize(0x10000);
+  SetGroundDetail((split & 0xFF) != 0 ? 0 : level);  // the constant outlives the battle: written on every path
   const char* chars = crowd >= 2 ? "Ultra" : crowd == 1 ? "High" : "stock";
   if (!scene || (split & 0xFF) != 0 || level == 0) {
     LOG("draw distance: battle load, stage props stock (%s), characters %s, fog x%.2f",
@@ -506,9 +523,10 @@ uint32_t __cdecl ApplyStageDistances(uint8_t* scene, uint32_t split) {
   if (level >= 2 && *U(0x2B548) == 0x800) *U(0x2B548) = 0xC00;       // sort nodes, scaled with the above
   g_fill_cells = 1;
   SetArenaSize(0x20000);
-  LOG("draw distance: battle load, stage props %s (LOD %.0f/%.0f, trees %.0f, cull to %.0f, all quadtree cells), "
+  LOG("draw distance: battle load, stage props %s (LOD %.0f/%.0f, trees %.0f, cull to %.0f, all quadtree cells, ground %s), "
       "characters %s (cull %.0f), fog x%.2f, palette arenas %s",
-      level == 1 ? "High" : "Ultra", *F(scene, 0x2B508), *F(scene, 0x2B50C), trees, hard, chars, g_char_cull,
+      level == 1 ? "High" : "Ultra", *F(scene, 0x2B508), *F(scene, 0x2B50C), trees, hard,
+      !g_ground_ok ? "stock" : level == 1 ? "11,000" : "15,250", chars, g_char_cull,
       s.fog_scale, g_arena_ok ? "128 KB + guard" : "64 KB, NO guard");
   uint32_t bits;
   std::memcpy(&bits, &hard, 4);
@@ -720,6 +738,9 @@ void InstallDrawDistance() {
     LOG("draw distance: exe mismatch - not installed");
     return;
   }
+  g_ground_ok = hooks::Matches(kGroundCells, reinterpret_cast<const uint8_t*>("\xC7\x46\x20\x1E\x00\x00\x00"), 7) &&
+                hooks::Matches(kGroundFade, reinterpret_cast<const uint8_t*>("\x83\xC0\xFA"), 3);
+  if (!g_ground_ok) LOG("draw distance: ground detail sites do not match - left stock");
   // Stock values from the exe (so "stock" is exact).
   g_pen300 = *reinterpret_cast<const double*>(0x724DD0);
   g_pen500 = *reinterpret_cast<const double*>(0x724818);

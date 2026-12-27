@@ -36,6 +36,12 @@
 //                       coordinate became a cell index in the millions. Clamped to 0..95999 (the map is 96x96
 //                       cells of 1000). In-range results are identical: stock truncates too (x87 RC=11 +
 //                       fistp; here cvttss2si) and divides with the same mul/shr. Logged when it fires.
+// EMPTY-FILE  0x50EBB0  The release function of the battle's model, texture, motion and weapon lists writes to a null
+//                       pointer for a file that could not be turned into a resource. The colours 1 and 2 of soldier set 0
+//                       have no texture for model 51 (archive entries 0x46E, 0x46F are empty), and the list of a battle
+//                       takes in every army's colours, also of one without soldiers. Of all 63 battles only the PS2's He
+//                       Bei (53sn_e.bin, third army: colour 1, set 0) has that: the game ended when one left it. Now a
+//                       null pointer is skipped. Ours, not SM5MOD's.
 #include <windows.h>
 
 #include <cstdint>
@@ -452,6 +458,13 @@ void InstallEngineFixes() {
     int n = 0;
     for (const G& g : grid) n += At(g.va, g.sig, 9) && Rel32(g.va, 0xE9, reinterpret_cast<void*>(g.fn), 5);
     note(n == 6, n == 6 ? "grid clamps" : "grid clamps (some sites differ)");
+  }
+  // EMPTY-FILE: the function again, with `test ecx,ecx; je ret`, in the 32 bytes up to the next one.
+  {
+    const bool ok = At(0x50EBB0, "\x8B\x4C\x24\x04\x83\x41\x04\xFF\x75\x07\x8B\x01\x8B\x50\x04\xFF\xD2\xC2\x04\x00\xCC\xCC\xCC\xCC", 24) &&
+                    hooks::WriteMemory(reinterpret_cast<void*>(0x50EBB0),
+                                       "\x8B\x4C\x24\x04\x85\xC9\x74\x0D\x83\x41\x04\xFF\x75\x07\x8B\x01\x8B\x50\x04\xFF\xD2\xC2\x04\x00", 24);
+    note(ok, "empty file in a battle's lists");
   }
   LOG("engine fixes: %s%s%s", done, *skipped ? "; NOT applied (bytes differ): " : "", skipped);
   pacing::AddExtraReport(&ReportArena);

@@ -229,7 +229,7 @@ The rest of the bytes are unlabelled attack parameters.
 Example from `04Sousou.bin` (Cao Cao):
 
 - The normal chain is 0x140 → 0x141 → … → 0x14A, each entry naming the previous one as parent.
-- 0x14E, 0x14F and 0x150 have parents 0x143, 0x146 and 0x14A: these look like charge branches.
+- 0x14E, 0x14F and 0x150 have parents 0x143, 0x146 and 0x14A: CORRECTED: these are not charge branches. They are the links of Renbu rank 1, 2 and 3 back to 0x140 (import_orochi.md section 2). Triangle after any square hit goes to 0x153.
 - 0x154–0x15B form a separate tree.
 
 **Hit volumes were not located.** No reader that turns sec1 bytes into collision shapes was identified. Leads: the weapon-family dispatcher `FUN_0058b340`, its default path `FUN_0058b520` (which builds geometry from floats), and `WeaponModelData.bin`.
@@ -429,7 +429,7 @@ Stock table (motion set → camera):
   - each blob passes the strict `g1a.parse`.
 - `build_kits.py` ships it as `mods/camera/wlview.bin`, the same bytes in every kit, and asserts it is current. `preflight.py kits`: OK.
 
-**Code.** `ps2content.cpp` adds the cave **C-WINCAM** at 0x422EC7. It replaces 13 bytes, `7D 09 8B 44 84 0C 83 F8 1B 76 02 33 C0`, returns to 0x422ED4, and is active at `[Content] ps2_content = 3`.
+**Code.** `ps2content.cpp` adds the cave **C-WINCAM** at 0x422EC7. It replaces 13 bytes, `7D 09 8B 44 84 0C 83 F8 1B 76 02 33 C0`, returns to 0x422ED4, and is active at `[Content] ps2_content = 3`, or without the PS2 content as soon as there is an added officer (new_characters.md 19).
 - It redoes `cmp eax,0x30` and reads the stock entry.
 - For sets 20/22/23/27/30/40 (`g_wincam_set`), it uses cameras 28–33, but only when the loaded wlview.bin has both entries. A stock wlview.bin therefore keeps the stock mapping and never reads past the table.
 - It logs once per set: `ps2: victory camera for motion set N = wlview camera M (C-WINCAM)`.

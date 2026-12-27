@@ -50,7 +50,7 @@ Resumable:
 |---|---|---|---|
 | `hash` | pure-Python output | sha256 | 182 |
 | `hash-fonts` | GDI text: `ui/station_e.lzp`, `ui/snsel_e.lzp`, `ui/narration/narration_e.lzp`, `ui/name_e.lzp` | sha256, after a font pre-check (Courgette, Ink Free, Palatino Linotype, Varela Round, Segoe Print, Verdana). Courgette and Varela Round are shipped in `tools/fonts` and loaded per process by `gdi_text.py`; since 2026-12-21 it raises when GDI selects another face for a shipped font and warns for a missing Windows font. | 4 |
-| `encoder` | `sound/voice*/voice*.bin`, `bgm/BGMLink.g1l`, PS2 movies 193-253 and 255 | size reported, a difference is not a failure (bitexact flags give the same bytes on the same ffmpeg build only) | 67 |
+| `encoder` | `sound/voice*/voice*.bin`, `bgm/*.g1l`, PS2 movies 193-253 and 255 | size reported, a difference is not a failure (bitexact flags give the same bytes on the same ffmpeg build only) | 67 |
 | `gpu` | `textures/*` (incl. `aliases.txt`), `movie254.wmv`, `ps2/ui/battle/btl25-29_e.lzp`, `ui/camp_e.lzp`, `ui/chara/*`, `ui/narration/chara*`, `ui/stsel_e.lzp`, the five `*-BriefingGround.g1t` | presence and size; not bit-reproducible across GPUs and drivers | 3,647 |
 | `copy` | 360 movies 000-191 | size must match | 192 |
 
@@ -61,7 +61,7 @@ Counts are from the manifest. Every file is attributed to a step; `build_manifes
 | Component | Installed files | Step(s) in order | Status |
 |---|---|---|---|
 | base | (WORK only) `extracted/pc`, `lists/pc.csv`, `ps2`, `ps2_disc`, `jp_pc/voice` | `base.pc` `linkdata extract --pc`; `base.pc_list` `linkdata list --csv`; `base.ps2` `linkdata extract --ps2 ISO`; `base.ps2_disc` **new** `tools/ps2/disc_extract.py ISO DIR`; `base.jp` copy from `--jp-voices` | pc_list, ps2 (5 entries), ps2_disc (7 small files) re-extracted identical |
-| maps | `ps2/` 155 files: obj 45, cell 28, ground 15, Act/WinCamera/area/alg 25, gimmickpac-26, minimap 5, briefing 25; `sound/sndstg/sndstg22.bin` | `maps.sdf` `sdf_compile.py new` (~10-12 min) → `maps.layout` `stage_layout.py 23..27` → `maps.water` `stage_water.py build 25` → `maps.cells` `stage_cells.py build` → `maps.logic` `stage_logic.py build` → `maps.minimap` `minimap.py build` (+ glyph table check) → `maps.briefing` `briefing.py build` (+ `maps.brief_art`, GPU) → `maps.sndstg` (built-in, writes the 32 bytes) | layout, water, cells, logic, minimap, briefing (.bin/HeightMap/Base), sndstg verified (from the installed SDFs); sdf not re-run |
+| maps | `ps2/` 155 files: obj 45, cell 28, ground 15, Act/WinCamera/area/alg 25, gimmickpac-26, minimap 5, briefing 25; `sound/sndstg/sndstg22.bin` | `maps.sdf` `sdf_compile.py new` (~10-12 min) → `maps.layout` `stage_layout.py 23..27`, `stage_items.py fix`, `stage_walls.py fix` → `maps.water` `stage_water.py build 25` → `maps.cells` `stage_cells.py build` → `maps.logic` `stage_logic.py build` → `maps.minimap` `minimap.py build` (+ glyph table check) → `maps.briefing` `briefing.py build` (+ `maps.brief_art`, GPU) → `maps.sndstg` (built-in, writes the 32 bytes) | layout, water, cells, logic, minimap, briefing (.bin/HeightMap/Base), sndstg verified (from the installed SDFs); sdf not re-run |
 | scenario | `ps2/scenario/51-63sn_e.bin` 13, `scenario/03sn_e.bin`, `common/unittype.bin` | `scn.new_maps` `ps2_to_pc.py --new-maps` (after maps.logic: it reads `S##-Act.bin`); `scn.seven` `ps2_to_pc.py --all-seven` (installed as `{PS2 id+1}sn_e.bin`); `scn.merge03` `merge_char_events.py merge 3`; `scn.unittype` `ps2_units.py looks` (`names` until 2026-12-21, §4.1) | all verified |
 | text | `ui/{stsel,snsel,narration,loading}_e.mes` | `text.story` `build_story_text.py` | verified |
 | ui | `common/viewdata.bin`; `ui/snsel_e.lzp`, `ui/narration/narration_e.lzp`; `ui/station_e.lzp`; `ui/name_e.lzp` (+ `textures/9871ba54…dds`); 19 PS2-art banks | `ui.viewdata` `battle_banners.py view` (after maps.sdf); `ui.names` `battle_banners.py names`; `ui.station` `station_banners.py`; `ui.officer` `officer_names.py build` (DDS only after textures); `ui.art` CPU variants: `weapon_cards.py`, `--narration`, `stsel_art.py`, `battle_banners.py build`; `ui.art_hires` (GPU): `upscale.py gpu-script`, `ps2art export`, `run_gpu.ps1 -Only ps2art`, `ps2art build`, then the four tools with `--src ps2art/src/... --out ps2art/out/...` | viewdata, names, station, name_e verified; art: installed set is the hi-res variant |
@@ -69,6 +69,7 @@ Counts are from the manifest. Every file is attributed to a step; `build_manifes
 | voice / voice_jp / voice_jp_pc / voice_jp_ps2 / voice_jp_ps2only / voice_jp_ps2only_pc | `sound/voice/*`, `sound/voice_jp/*` | `voice_port.py build --ffmpeg F`; `base.jp` (`audio/jp_extract.py`: entries 3 + 1570 of the Japanese LINKDATA, or the two ready-made files) then `voice_port.py jpbank` (on the built English bank). Without a PS2 disc: `base.pc_voice` (LINKDATA_UK entries 3 + 1571 only) and `base.jp`, then `voice_port.py jpbank --pc-only` (on the stock bank, into `extracted/port/audio_pc`; no ffmpeg). With the Japanese PS2 disc (`--jp-ps2`): `base.ps2_jp` (`jp_extract.py ps2extract`, LINKVOI only) then `voice_jp.ps2jp` `voice_port.py jpbank --jp-ps2 … --ffmpeg F` (into `extracted/port/audio_jpps2`; the PS2-only lines in Japanese). With the Japanese PS2 disc and no Japanese PC release: `base.ps2_jp`, then `voice_jp.ps2only` `voice_port.py jpbank --jp-ps2-only --jp-ps2 … --ffmpeg F` (on the built English bank, into `extracted/port/audio_jpps2only`), or without the PS2 voices `voice_jp.ps2only_pc` (the same with `--pc-only`, on the stock bank from `base.pc_voice`, into `extracted/port/audio_jpps2only_pc`; no US disc) | not re-run (ffmpeg); `base.jp` checked on a synthetic Japanese LINKDATA holding the real bank (output identical); `jpbank` re-run on the real data after the `--pc-only` change: byte-identical to the installed bank; `voice_jp_pc` run end to end from the real PC folder (bank = the JP bank, 4,016 ids) |
 | se_jp / se_jp_pc / se_jp_ps2 | `sound/se_jp/{seidx,se}.bin` | The Japanese battle shouts (re/voices.md, "Battle shouts and grunts"). `base.pc_se` (LINKDATA_UK entries 1 + 2), `base.jp_se` (`jp_extract.py seextract`: the bank is found in the Japanese LINKDATA by its content) and/or `base.ps2_jp_se` (`jp_extract.py ps2seextract`: LINKSE), then `se_port.py build` with both Japanese sources, the PC release alone (no ffmpeg) or the PS2 disc alone (ffmpeg). A source without a sound bank is not an error: nothing is installed | `se_jp_ps2` run end to end from the real PC folder and the real disc image; the other two with a synthetic Japanese LINKDATA |
 | bgm | `bgm/BGMLink.g1l` | `ps2bgm.py wav 40 41 42`; `g1l.py build --ffmpeg F` (reads the stock g1l from `DW6_GAME`) | not re-run (ffmpeg) |
+| bgm_orochi3 | `bgm/orochi3.g1l` | `wo3u_bgm.py build <WO3U folder> --ffmpeg F --out FILE` (reads the stock g1l from `DW6_GAME`; not part of a normal build, no row in the manifest) | - |
 | movies_x360 | `movie/movie000-191.wmv` | `x360/extract_movies.py ISO GAME --out OUT\movie` (`--out` is new) | not re-run (7 GB copy) |
 | movies_ps2 | `movie/movie193-255.wmv` (there is no 192) | `movies.py list` > `lists/ps2_movies.txt`, `movies.py extract … 93-115,216-255`, `movie_ids.py maps` (both convert maps from the ELF), `convert_movies.py` (Python port of `convert_movies.sh`); 254 via `upscale_movie.sh` (GPU, not scripted) | wired (phase 2); maps identical to the hand-made ones; one movie converted both ways byte-identical |
 | textures | `textures/` 3,621 + `aliases.txt`, `renbu_aura/` 1 | `upscale.py inventory`, `verify`, `effects`, `gpu-script`; per category `export --cat C`, `run_gpu.ps1 -Only C`, `import --cat C`; `aura`; `check` | GPU (`--allow-gpu`) |
@@ -120,6 +121,7 @@ The release zip's manager, run headless on a stock copy of the game with the US 
 
 Found while checking the outputs:
 - **maps.layout: the pot and crate types.** These were patched into the installed Opl2s (`stage_items`, ps2_maps.md 23) but never into a build. `stage_items.py fix K` patches `stage_maps/ps2_KK/S##-Opl2.bin` in place (idempotent), and `maps.layout` runs it after `stage_layout`.
+- **maps.layout: walls (2026-12-26).** After it, `stage_walls.py fix K` adds the player-only walls at the troop entrances and lowers He Bei's rampart walls in `S##-Opl2 / Coll / ModelC.bin` (idempotent; ps2_maps.md 28). It needs only `base.pc` (the stock S07 files). `maps.cells` must run after it (BurnedCell), and `maps.logic` for the hills.
 - **maps.logic: missing gimmick records.** It installed only `gimmickpac-26`. `gimmickpac-27` and `-28` (the set pieces) had been installed by hand. It now installs all three; the build gives the installed bytes.
 - **scn.unittype now runs `ps2_units.py looks`** (`officers_fix/unittype.bin`, md5 d1df8786: Han Sui's generals' PS2 looks), which is what is installed since 2026-12-21. Before, it ran `names`. Not confirmed in game yet: the author's test notes keep the rollback (names-only) in case the generals turn invisible. Going back means `names` and `common/unittype.bin` again, plus the manifest row.
 - **The manifest was stale.** It was written before the 2026-12-20/21 installs. Regenerated with `build_manifest.py` from the installed mods, with `--extracted` set to the cold work folder. 44 rows changed and 2 are new:
@@ -163,7 +165,7 @@ Measured on the 7800X3D with `DW6_JOBS=8`, while another agent's cold builds ran
    - A local build without a GPU gives the CPU variants (`ui.art`, Lanczos briefing).
    - Options: ship the CPU variants as the default, take those files from the texture pack, or run `ui.art_hires` / `maps.brief_art` with `--allow-gpu`.
    - The briefing GPU step (`brief/in` → `brief/up`) has no script at all. The docstring's `run_brief_gpu` does not exist.
-   - The briefing GPU step (`brief/in_fixed` → `brief/up`, Real-ESRGAN x4) still has no script; `maps.brief_art` stays `manual`.
+   - (2026-12-26) The briefing GPU step (`brief/in` → `brief/up`, Real-ESRGAN x4) is scripted: `maps.brief_art` runs with `--allow-gpu`, also as a part of `textures`, before `maps.briefing`. When Real-ESRGAN fails, a note says so and the grounds are enlarged with Lanczos as before. Players without the tools: the texture pack holds the five `*-BriefingGround.g1t`. Tested with a stand-in for Real-ESRGAN only.
 4. **Hand-done installs, now done by build_all:**
    - the seven-battle scenarios (`{n+1}sn_e.bin`);
    - `sndstg22.bin` (32 bytes, no tool);
@@ -177,7 +179,7 @@ Measured on the 7800X3D with `DW6_JOBS=8`, while another agent's cold builds ran
 7. `preflight.py all` needs `extracted/port/build/10Chouun_rosetta.bin`, which has no recipe. Only `preflight kits` runs.
 8. **External tools:**
    - ffmpeg is needed for voices and BGM as well as movies.
-   - `dw6tex.exe` needs MSVC to build: ship it prebuilt.
+   - `dw6tex.exe` needs MSVC to build. It was shipped prebuilt up to 1.0.2; since 1.1.0 it is no download (distribution.md, Antivirus). Since 2.0 the launcher has it built in (`"DW6 Overhaul.exe" --texture-tool ...`).
    - Real-ESRGAN.
    - PowerShell for `run_gpu.ps1`.
    - The fonts above. Courgette and Varela Round are not part of Windows; they ship in `tools/fonts` (SIL OFL 1.1, the licence files beside them) and `gdi_text.py` loads them for its own process, so the three font-drawn UI steps run without installing anything. `build_all.missing_fonts` counts them as present. The other four come with Windows 10/11.
@@ -215,12 +217,12 @@ Still open:
    - (2026-12-21) Done through the release's manager: cold work folder, 0 failed steps after the fixes in §4.1.
 2. A clean-machine test: a fresh PC install plus the ISO, no `--extracted`, on another Windows user or a VM. Run `--verify` against `tools/manifest.tsv`.
 3. Pin and ship one ffmpeg build, or accept the `encoder` class as size and structure checks. Do the same for an embeddable Python, since float maths in the fits depend on CPython/libm. (Done: both are pinned and bundled, §8.6; `encoder` sizes are notes.)
-4. The briefing GPU step and a scripted GPU movie upscale (254 and, if wanted, the other 62).
-5. The release layout (§8.6, built 2026-12-21): `bin\` with the DLL and the add-on (`dw6tex.exe` is a separate download since 1.0.1), plus the embeddable Python with Tk and the launchers.
+4. A scripted GPU movie upscale (254 and, if wanted, the other 62).
+5. The release layout (§8.6, built 2026-12-21): `bin\` with the DLL and the add-on (no `dw6tex.exe` since 1.0.1), plus the embeddable Python with Tk and the launchers.
 
 ## 8. The manager (`tools/manager/`, phase 2)
 
-Python + tkinter, standard library only. `dw6manager.py` with no arguments opens the window; with a command it runs the same steps without one.
+Python, standard library only. The window is the launcher (`launcher/`, launcher.md), which runs `dw6manager.py` with `--json`; the same commands work by hand.
 
 | File | What it does |
 |---|---|
@@ -229,8 +231,11 @@ Python + tkinter, standard library only. `dw6manager.py` with no arguments opens
 | `mgr_components.py` | The component table: descriptions, needs, requirements, build_all components, ini keys (§8.2) |
 | `mgr_pack.py` | Texture-pack format, reading and checking (§8.3) |
 | `mgr_install.py` | Build into staging, copy into the game with backups, the uninstall record, the LAA flag, the ini keys (§8.4) |
-| `mgr_mods.py` | The Mods tab: Empires effects and Meng Huo (§9) |
-| `mgr_gui.py` | The window: an Installer tab and a Mods tab, with the progress and the log below both; long jobs run in a worker thread and report through a queue |
+| `mgr_games.py` | Checks of the other games: Dynasty Warriors 8, Warriors Orochi 2 and 3, Musou Orochi Z, Strikeforce |
+| `mgr_mods.py` | Added officers, their effects, the king horses (§9) |
+| `mgr_sheets.py` | Puts the menu sheets and `skill_tree.bin` together from the parts of all officers (§9) |
+| `mgr_json.py`, `mgr_jobs.py` | The launcher's side: questions and jobs as JSON lines, progress, cancel (launcher.md) |
+| `catalogue.json` | What the launcher offers, with the texts for the player |
 | `make_pack.py` | For the author: writes the texture pack from an installed `mods\` |
 
 ### 8.1 Input checks
@@ -260,14 +265,19 @@ The runtime features (resolution, controllers, AA, gameplay options, ...) are co
 | `ps2_content` | PS2 disc | core, laa | maps, scenario, text, ui, moveset | `[Content] ps2_content=3`, `ps2_maps=2` |
 | `ps2_voices` | PS2 disc, ffmpeg (bundled) | ps2_content | voice | |
 | `ps2_music` | PS2 disc, ffmpeg (bundled) | ps2_content | bgm | |
+| `wo3u_music` | WO3U with its music file (need `wo3u_bgm`: `bgm\BGMLink.g1l` with 226 tracks), ffmpeg (bundled) | core | bgm_orochi3 | |
 | `voice_jp` | JP release or the JP PS2 disc (need `jp_any`: `jp`, or `jp_ps2` with ffmpeg) | core | voice_jp_pc, or voice_jp when `ps2_voices` is ticked or installed (voice_jp_ps2 when the Japanese PS2 disc is also given); without the JP release, voice_jp_ps2only_pc / voice_jp_ps2only. Always also se_jp_pc, se_jp_ps2 or se_jp (the JP release, the JP PS2 disc, or both) | (the player picks Audio > Voices in game) |
 | `movies_x360` | 360 disc | core | movies_x360 | |
 | `movies_ps2` | PS2 movie files (need `ps2mov`: a dual-layer ISO, or a folder with `LINKMOV0/1.BIN` + `.IDX`), ffmpeg (bundled) | ps2_content | movies_ps2 | |
 | `textures_pack` | texture pack | core, laa | | `[Quality] texture_replace=1` |
+| `look_dw3`, `look_dw4`, `look_dw5`, `look_dw7` | WO3U, or DW8 with the costume pack of that game (needs `dw3_any` ... `dw7_any`; `look_dw7` takes DW8 without a pack) | core | the same name | `[Content] extra_outfits=1` |
+| `look_dw8` | DW8 | core | look_dw8 | the same |
+| `look_evolved` | WO3U, or the Strikeforce disc (need `evolved_any`) | core | look_evolved | the same |
 | `textures_gpu` | PS2 disc, GPU tools | core, laa, ps2_content | textures, ui_hires (`--allow-gpu`) | `[Quality] texture_replace=1` |
 
 - A component whose needs are not met is greyed out with the reason. Ticking one ticks what it requires; unticking one unticks what requires it. `textures_pack` and `textures_gpu` exclude each other.
 - The ticked set when the window opens: every component marked default whose inputs are given, plus `voice_jp` when the Japanese PC release or the Japanese PS2 disc is given and `textures_pack` when a pack is given.
+- **Outfits from two games.** `build_all.LOOKS` and `make_looks.SOURCES` name the games of a look in order; the first one that was given and has the officer's costume is taken, officer by officer. When a conversion fails, the next game is tried. A step may need one of several games: `'wo3u|dw8'`. `mgr_games.check_wo3u` looks for the costumes in the copy and warns about those that are missing. Looks that are in the work folder already are kept, whichever game they came from (import_wo3u_outfits.md).
 - `ps2_content` is one block: the moveset kit tables, the Ru Xu Kou set and the maps go in or out together (features.md).
 - `textures_gpu` needs the PS2 content because build_all's `textures` step inventories the installed PS2 banks and depends on the maps, UI and moveset steps. Without a PS2 disc, the pack is the way to get hi-res textures.
 - The PS2 roster (the six PS2 characters from the start) comes with the PS2 content: `roster.cpp` applies it only with `ps2_content=3`. Without the PS2 content the six keep their PC unlock conditions, and a character a save has already unlocked is never locked again (the flags only go 0 to 1). The manager writes no `ps2_roster` key (code default 1).
@@ -338,67 +348,117 @@ Not tested: a full PS2 build through the manager (the long steps of §7.1), the 
 
 ```
 DW6 Overhaul\
-  DW6 Overhaul Manager.cmd   the window: start "" python\pythonw.exe tools\manager\dw6manager.py
-  dw6manager.cmd             the command line on python\python.exe (no arguments: the help, then pause;
-                             "dw6manager window" opens the window with a console that shows any error)
-  python\                    CPython 3.12.10 embeddable (amd64) + _tkinter.pyd, tcl86t.dll, tk86t.dll, zlib1.dll,
-                             Lib\tkinter, tcl\tcl8.6, tcl\tk8.6 (no demos), tcl\tcl8
-  bin\                       dinput8.dll, renodx-dynastywarriors6.addon32, ffmpeg.exe (LGPL build); dw6tex.exe
-                             only when the player puts it there (a separate download, next to the zip)
-  tools\ docs\ README.md LICENSE THIRD_PARTY_NOTICES.md src\game\ps2maps_glyphs.inc   (git archive HEAD)
-  licenses\                  Python-LICENSE.txt, Tcl-license.terms, Tk-license.terms, zlib-LICENSE.txt,
+  DW6 Overhaul.exe           the launcher (its source is in launcher\)
+  dw6manager.cmd             the command line on python\python.exe (no arguments: the help, then pause)
+  python\                    CPython 3.12.10 embeddable (amd64), unmodified
+  bin\                       dinput8.dll, renodx-dynastywarriors6.addon32, ffmpeg.exe (LGPL build)
+  tools\ docs\ launcher\ README.md LICENSE THIRD_PARTY_NOTICES.md src\game\ps2maps_glyphs.inc   (git archive HEAD)
+  launcher\imgui\            the files of Dear ImGui that the launcher is built with
+  licenses\                  Python-LICENSE.txt, launcher-GPL-2.0.txt, launcher-SOURCE.txt,
                              ffmpeg-LICENSE.txt (LGPL v3), GPL-3.0.txt, ffmpeg-SOURCE.txt
   SHA256SUMS.txt             sha256 of every other file
 ```
 
-- **Python.** The embeddable package is pinned (`EMBED_URL`, `EMBED_SHA256` `4acbed6d…`, the value in python.org's SBOM and sigstore bundle for that file). It has no Tk, so tkinter comes from a full python.org install of the same version (found from the running interpreter or `py -3.12`, or `--tk-from`; another version or a 32-bit one is refused). `zlib1.dll` is needed because `tcl86t.dll` imports it. Tcl finds its library as `python\tcl\tcl8.6` next to the DLL, so no `TCL_LIBRARY` is set.
-- **`python312._pth`** gains one line, `Lib` (for tkinter). `import site` stays off, so `sys.path` is exactly `python312.zip`, `python\`, `python\Lib`: `PYTHONHOME`, `PYTHONPATH`, the registry and the player's own site-packages are all ignored (with `import site` on, the user's roaming site-packages appeared on `sys.path`). The `._pth` also drops the script's own folder from `sys.path`, as `-I` does; every tool already inserts its own folder (the self-test runs the top level of every script build_all calls to prove it).
+- **Python.** The embeddable package is pinned (`EMBED_URL`, `EMBED_SHA256` `4acbed6d…`, the value in python.org's SBOM and sigstore bundle for that file). It ships as it is.
+- **`python312._pth`** keeps `import site` off, so `sys.path` is exactly `python312.zip` and `python\`: `PYTHONHOME`, `PYTHONPATH`, the registry and the player's own site-packages are all ignored. The `._pth` also drops the script's own folder from `sys.path`, as `-I` does; every tool already inserts its own folder (the self-test runs the top level of every script build_all calls to prove it).
+- **The launcher** is the only GPL part. It is a separate program, and its complete source is in the zip (`launcher\`, with the files of Dear ImGui in `launcher\imgui\`; `licenses\launcher-SOURCE.txt`): `cmake -S launcher` builds it from there without a download. It reads `launcher\data\settings.json` and `tools\manager\catalogue.json`.
 - **`src\game\ps2maps_glyphs.inc`** is the one source file the pipeline reads: build_all's `maps.minimap` compares the glyph table it writes with it.
-- **Paths.** The manager already looked in `<release>\bin\` before a checkout's `build\` (`find_binary`, `gpu_tools`), and `REPO` (the folder above `tools\`) is the release folder, so both layouts work unchanged. The window's settings are `<release>\manager-settings.json`; the work and staging folders are in the game folder (§8.4); nothing is written to the user profile. **ffmpeg is bundled** as `bin\ffmpeg.exe` (below) and found first (`build_all.find_ffmpeg`); the window has no ffmpeg field, `--ffmpeg` overrides it for developers, and a checkout falls back to PATH, `external\ffmpeg\bin`, msys64. Not bundled: Real-ESRGAN (`<release>\external\realesrgan\` or `DW6_ESRGAN`), ReShade. A missing `dw6tex.exe` or Real-ESRGAN greys out `textures_gpu` with the path it looked for.
-- **Errors in the window.** Under `pythonw.exe` there is no console, so a window that cannot open shows a message box and writes `manager-error.log` (into `<game>\dw6overhaul_install\` of the game folder in the settings, else next to the manager), and an exception in a Tk callback is shown in a message box.
+- **Paths.** The manager already looked in `<release>\bin\` before a checkout's `build\` (`find_binary`, `gpu_tools`), and `REPO` (the folder above `tools\`) is the release folder, so both layouts work unchanged. The launcher's settings are `<release>\manager-settings.json`; the work and staging folders are in the game folder (§8.4); nothing is written to the user profile. **ffmpeg is bundled** as `bin\ffmpeg.exe` (below) and found first (`build_all.find_ffmpeg`); the launcher never asks for it, `--ffmpeg` overrides it for developers, and a checkout falls back to PATH, `external\ffmpeg\bin`, msys64. Not bundled: Real-ESRGAN (`<release>\external\realesrgan\` or `DW6_ESRGAN`), ReShade. A missing `dw6tex.exe` or Real-ESRGAN greys out `textures_gpu` with the path it looked for.
 - **ffmpeg** (`bin\ffmpeg.exe`): the static win64 LGPL build `n9.1-55-g7b14643730` from BtbN FFmpeg-Builds (release `autobuild-2026-12-20-12-53`), pinned by `FFMPEG_URL` and `FFMPEG_SHA256` (GitHub's asset digest, checked after the download). `make_release` runs it in the clean environment and refuses it unless it has what the converters call: the encoders libvorbis, wmv2, wmav2, the decoders mpeg2video and vorbis, the filters aresample (with `--enable-libsoxr`), volume, scale and pad, and the ogg/asf muxers. A `--enable-gpl` build is refused unless `--allow-gpl`, `--enable-nonfree` always (not redistributable), and a shared build too (one exe, no DLLs). It ships `licenses\ffmpeg-LICENSE.txt` (LGPL v3, from the zip), `licenses\GPL-3.0.txt` and `licenses\ffmpeg-SOURCE.txt` (which file, its sha256 and URL, the FFmpeg commit, the build scripts, the configuration line, what the overhaul uses it for); `release.json` records its version and hashes. BtbN prunes old autobuilds: keep the zip from `<dir>\_downloads` and pass it with `--ffmpeg <zip>`. `--no-ffmpeg` leaves it out. Compared with the msys2 ffmpeg 9.0.2 the manifest was made with, on one clip each: voice 3700 and BGM 40 have the same sizes (56 bytes differ in the voice clip, the Ogg stream serials; the decoded audio is identical), movie 193 from archive 93 is 27,991,571 against 27,988,369 bytes, with the same streams (ffprobe: wmv2 1280x720 at 30000/1001, wmav2 48 kHz stereo 192k, 46.966 s). So build_all's verify reports an `encoder` size difference as a note; it fails on an empty file, and on a movie of another size that ffmpeg cannot decode (the first 2 s of every stream; a truncated movie whose start decodes still passes as a note).
-- **Version:** `tools/manager/version.py` (`VERSION`), the only place it is set: the zip name, the window title, `dw6manager --version` and the first line of `check`.
+- **Version:** `tools/manager/version.py` (`VERSION`), the only place it is set: the zip name, the launcher's bottom line, `dw6manager --version` and the first line of `check`.
 
 **Cutting a release:**
-1. Build the binaries from the commit you release (README.md, "Building"): `dinput8.dll`, the add-on, `dw6tex.exe`. `make_release` takes them from this checkout's `build\`, else the main worktree's (`--build-dir` to choose), and warns when one is older than the last commit of its sources (15 minutes' slack). It stamps a version resource into each copy (`tools/release/versioninfo.py`, version from `tools/manager/version.py`) and writes `dw6tex.exe` next to the zip, to upload as its own release asset.
+1. Build the binaries from the commit you release (README.md, "Building"): `dinput8.dll`, the add-on, the launcher. `make_release` takes them from this checkout's `build\`, else the main worktree's (`--build-dir` to choose), and warns when one is older than the last commit of its sources (15 minutes' slack). It stamps a version resource into each copy (`tools/release/versioninfo.py`, version from `tools/manager/version.py`).
 2. Set `VERSION` in `tools/manager/version.py` and commit. `make_release` packages `HEAD` with `git archive`, so nothing untracked or ignored gets in (no `extracted\`, no game data, no logs); it refuses a tree with uncommitted tracked changes unless `--allow-dirty`.
-3. `python -I tools/release/make_release.py --out <dir> [--test-game "<game>" --test-ps2 <iso> --test-x360 <iso>]`. It downloads the embeddable package into `<dir>\_downloads` (or takes `--python-embed <zip>`), checks its sha256, assembles `<dir>\DW6 Overhaul\` and fails if any file names this machine's user (the user name, the home folder, the git identity) or, in a text file, the checkout's path. The linker's source paths inside `dinput8.dll` (the checkout path, no user name) are listed as notes. It writes `<dir>\DW6-Overhaul-<version>.zip`, `.zip.sha256` and `release.json` (commit, hashes, binaries).
-4. The self-test (skip with `--no-test`) unpacks the zip into `<dir>\_test unpacked\` (a path with a space) and runs everything on the packaged `python.exe` with the `PYTHON*` variables removed and `PATH` cut to the Windows folders: the interpreter (`sys.path` must stay inside the package), a Tk window, `dw6manager --version`, no `.dw6-release-staging` in the package (the marker that lets a rebuild delete its old folder sits next to it, in `<dir>\`), `bin\ffmpeg.exe` (runs, has what the converters use, and is the one the manager finds), the top level of every script build_all runs and of every manager module (an `ImportError` fails), every module imported anywhere under `tools\` (found with `ast`; the Ghidra scripts are exempt), `build_all --plan`, and the manager window (built, shown for 1.5 s, closed). With `--test-game` it also runs `check` and `plan` against that folder and compares the folder's listing (names, sizes, mtimes) before and after.
+3. `python -I tools/release/make_release.py --out <dir> [--test-game "<game>" --test-ps2 <iso> --test-x360 <iso>]`. It downloads the embeddable package into `<dir>\_downloads` (or takes `--python-embed <zip>`), checks its sha256, assembles `<dir>\DW6 Overhaul\` and fails if any file names this machine's user (the user name, the home folder, the git identity) or, in a text file, the checkout's path. `content_scan.py` then refuses files of a game (by their first bytes), any file that is not text outside `python\`, `bin\` and `tools\fonts`, saves, ini, logs and the private notes, e-mail addresses outside the licence texts, and, when `extracted\pc` is there (or `--game-text`), eight words in a row of the game's English texts. Before anything is built, `check_settings.py` and `launcher\make_settings.py --check` compare features.md and the launcher's settings with the code. The linker's source paths inside `dinput8.dll` (the checkout path, no user name) are listed as notes. It writes `<dir>\DW6-Overhaul-<version>.zip`, `.zip.sha256` and `release.json` (commit, hashes, binaries).
+4. The self-test (skip with `--no-test`) unpacks the zip into `<dir>\_test unpacked\` (a path with a space) and runs everything on the packaged `python.exe` with the `PYTHON*` variables removed and `PATH` cut to the Windows folders: the interpreter (`sys.path` must stay inside the package), `dw6manager --version`, no `.dw6-release-staging` in the package (the marker that lets a rebuild delete its old folder sits next to it, in `<dir>\`), `bin\ffmpeg.exe` (runs, has what the converters use, and is the one the manager finds), the top level of every script build_all runs and of every manager module (an `ImportError` fails), every module imported anywhere under `tools\` (found with `ast`; the Ghidra scripts are exempt), `build_all --plan`, and the launcher (every page drawn without a window, with test folders in place of the player's). With `--test-game` it also runs `check` and `plan` against that folder and compares the folder's listing (names, sizes, mtimes) before and after.
 5. Upload the zip and its `.sha256` to the GitHub release; the texture pack parts go to Nexus (distribution.md §6.4). Because the zip carries an LGPL ffmpeg, also attach the FFmpeg source of the bundled commit to the same GitHub release (e.g. `git archive` of FFmpeg at `7b14643730`, see `licenses\ffmpeg-SOURCE.txt`), as that file and THIRD_PARTY_NOTICES.md say: BtbN's autobuild pages do not stay up.
 
 **Tested 2026-12-21, with ffmpeg bundled** (commit `f924731`+, package 1,164 files, zip 75.6 MB, of which `bin\ffmpeg.exe` is 57.8 MB compressed, 138 MB unpacked): built from the pinned zip given with `--ffmpeg` (the default download of `FFMPEG_URL` itself was not run; the same file was fetched with curl and matched `FFMPEG_SHA256`); self-test passed, including the bundled ffmpeg checks; `check` and `plan` against a scratch game folder with a PS2 disc folder and a 360 disc folder (and, in a first run, the 360 ISO) found everything and left the folder unchanged; a second build into the same `--out` replaced the old package through the sibling marker, and no `.dw6-release-staging` is in the package or the zip.
 
 **Tested 2026-12-21, before ffmpeg** (version 1.0.0, package 1,159 files, zip 17.7 MB; two builds of the same commit, one from the download, gave the same zip sha256): self-test passed; `check` against the real game folder with the PS2 and 360 ISOs found the DLL and add-on in the package's `bin\` and ticked core, hdr, laa, ps2_content, ps2_voices, ps2_music, movies_x360, movies_ps2; `plan` listed 36 build steps; the game folder was unchanged apart from `dw6overhaul.log`, which the game (running at the time) writes, so the comparison skips that one file. Both `.cmd` launchers were run from the unpacked zip (the window opened with its title; `dw6manager --version` and `status` printed). The packaged `tools\` equals the main checkout's `tools\` file for file (`__pycache__` aside). **Not tested:** an install from the package (into a stock copy of the game), a machine without a full Python (the test only hides it from `PATH`), the window driven by a person.
 
-## 9. The Mods tab (`tools/manager/mgr_mods.py`)
+## 9. Added officers and other mods (`tools/manager/mgr_mods.py`)
 
-Two entries, independent of each other, both made from the player's own Dynasty Warriors 6: Empires disc for the PS3 (only the European BLES-00540; every other disc is refused as not supported) on top of an install with the PS2 content:
+On top of an install of the overhaul. Only `six_effects`, `menghuo` and the two grounds need the PS2 content too; the added officers and the moveset sets work without it since 2026-12-26 (new_characters.md 19). Each is made from the player's own games:
 
-| Id | Entry | build_all | Settings (`[Content]`) |
-|---|---|---|---|
-| `six_effects` | Empires effects: real effects for the six PS2 characters (character_import.md 10) | component `mod_effects`: `six.effects` | none |
-| `menghuo` | Meng Huo (character_import.md 11) | component `mod_menghuo`: `menghuo.kit`, `.art`, `.names`, `.skills`, `.voice` | `menghuo`, options `menghuo_level50`, `menghuo_unlock_in_battle` |
+| Id | Entry | build_all | Needs | Better with |
+|---|---|---|---|---|
+| `six_effects` | real effects for the six PS2 characters (character_import.md 10) | `mod_effects` | Empires | |
+| `menghuo` | Meng Huo, officer 41 (character_import.md 11) | `mod_menghuo`: kit, art, names, skills, voice, looks | Empires | WO3U: five more outfits |
+| `orochi` | Orochi, 42 (import_orochi.md) | `mod_orochi`: kit, art, voice, effects | WO3U | WO2: English voice; Musou Orochi Z: true effects, a few more Japanese lines (the Japanese voice is WO3U's) |
+| `jiangwei` | Jiang Wei, 43 | `mod_jiangwei`: kit, art, voice | DW8, WO3U, Musou Orochi Z | |
+| `daqiao` | Da Qiao, 44 | `mod_daqiao`: kit, art, voice | DW8, WO3U | Musou Orochi Z: her fans, else the staff |
+| `orochix` | Orochi X, 45 (new_characters.md 12) | `mod_orochix`: kit, art, voice, effects | WO3U | as Orochi |
+| `daji` | Da Ji, 46 (new_characters.md 13) | `mod_daji`: kit, art, voice, effects | WO3U | as Orochi |
+| `kiyomori` | Kiyomori Taira, 47 (new_characters.md 14) | `mod_kiyomori`: kit, art, voice, effects | WO3U | as Orochi |
+| `wukong` | Sun Wukong, 48 | `mod_wukong`: kit, art, voice, effects | WO3U | as Orochi |
+| `tadakatsu` | Tadakatsu Honda, 49 (new_characters.md 15) | `mod_tadakatsu`: kit, art, voice, effects | WO3U | as Orochi |
+| `keiji` | Keiji Maeda, 50 (new_characters.md 16) | `mod_keiji`: kit, art, voice, effects | WO3U | as Orochi |
+| `set_lubu_halberd` | moveset set for Lu Bu (moveset_sets.md) | `mod_set_lubu_halberd` | DW8 | |
+| `set_weiyan_voulge` | moveset set for Wei Yan (moveset_sets.md, section 8) | `mod_set_weiyan_voulge` | DW8 | |
+| `set_dianwei_axe` | moveset set for Dian Wei (moveset_sets.md, section 12) | `mod_set_dianwei_axe` | DW8 | |
+| `set_daqiao_staff` | moveset set for Da Qiao; goes with her | `mod_set_daqiao_staff` | DW8, Da Qiao | |
+| `set_guanping_greatsword` | moveset set for Guan Ping (moveset_sets.md 7) | `mod_set_guanping_greatsword` | DW8 | |
+| `set_xiahoudun_podao` | moveset set for Xiahou Dun (moveset_sets.md, section 13) | `mod_set_xiahoudun_podao` | DW8 | |
+| `set_luxun_twinswords` | moveset set for Lu Xun (moveset_sets.md, section 11) | `mod_set_luxun_twinswords` | DW8 | |
+| `set_sunce_tonfa` | moveset set for Sun Ce (moveset_sets.md, section 14) | `mod_set_sunce_tonfa` | DW8 | |
+| `set_huangzhong_bow` | moveset set for Huang Zhong (moveset_sets.md, section 15) | `mod_set_huangzhong_bow` | DW8 | |
+| `set_menghuo_gauntlets` | moveset set for Meng Huo (moveset_sets.md, section 16) | `mod_set_menghuo_gauntlets` | DW8, Meng Huo | |
+| `set_dongzhuo_bomb` | moveset set for Dong Zhuo (moveset_sets.md, section 17) | `mod_set_dongzhuo_bomb` | DW8 | |
+| `set_xiahouyuan_bowrod` | moveset set for Xiahou Yuan (moveset_sets.md, section 18) | `mod_set_xiahouyuan_bowrod` | DW8 | |
+| `set_sunshangxiang_wheels` | moveset set for Sun Shang Xiang (moveset_sets.md, section 19) | `mod_set_sunshangxiang_wheels` | DW8 | |
+| `set_taishici_rods` | moveset set for Taishi Ci (moveset_sets.md, section 20) | `mod_set_taishici_rods` | DW8 | |
+| `set_lingtong_nunchaku` | moveset set for Ling Tong (moveset_sets.md, section 21) | `mod_set_lingtong_nunchaku` | DW8 | |
+| `set_zhenji_flute` | moveset set for Zhen Ji (moveset_sets.md, section 22) | `mod_set_zhenji_flute` | DW8 | |
+| `set_zhoutai_curvedsword` | moveset set for Zhou Tai (moveset_sets.md, section 23) | `mod_set_zhoutai_curvedsword` | DW8 | |
+| `ground_empires` | ground of Jiang Dong, He Bei, Tong Gate, Ru Xu Kou (sm5mod_ps3maps.md 10, 12) | `mod_ground_empires` | Empires | |
+| `ground_jieting` | ground of Jie Ting (sm5mod_ps3maps.md 11, 12) | `mod_ground_jieting` | WO3U, the PS2 disc (map picture) | |
+| `demonic_horse` | the bodies of the Demonic Red Hare and Matsukaze (king_horses.md 13, 14) | `mod_demonic` | WO3U | |
+| `mythic_looks` | the models of the 41 officers' mythic weapons (mythic_weapons.md 5.7); without the variants from Warriors Orochi 3 | `mod_mythic` | | |
+| `horse_cards` | pictures of the king horses and the mythic weapons (king_horses.md, mythic_weapons.md 13) | `mod_horses` | | |
 
-A normal install never needs the disc, never asks for it and leaves the installed mods as they are.
+`tools/newchars/officer.py` makes one part of an officer and knows what to do without a game; what the player should know it says in lines `NOTE:`. The painted walls behind the weapons are the same for all officers and are kept in the work folder for the next one (`tools/ui/keep.py`). The moveset sets, the grounds and the last two entries are `optional`: if one fails, that is a warning. A normal install never asks for these games and leaves the installed mods as they are.
 
 ```
-dw6manager.py mods --game DIR [--empires-iso ISO] --mods six_effects,menghuo [--mod-options menghuo_level50]
+dw6manager.py mods --game DIR [--empires-iso ISO] [--dw8 DIR ...] --mods six_effects,menghuo [--mod-options menghuo_unlock_in_battle]
 dw6manager.py mods --game DIR --mods none          every mod off
 ```
 
-`--mods` and `--mod-options` give the whole choice: what is not named goes off. `install` takes the same three arguments.
+`--mods` and `--mod-options` give the whole choice: what is not named goes off. `install` takes the same arguments.
 
-**Layers.** Both change files everybody uses (`effect/*`, BulletData, WeaponModelData, three menu sheets, their 2x textures), so nothing is patched in place. For every file the game's `mods\` holds the version of the last mod that is on (order as in the table), else the clean one:
+**Menu sheets** (`mgr_sheets.py`). `station_e`, `charasel_e` and `name_e.lzp` hold pictures of all added officers. Every officer is drawn into the clean sheets on their own; then the 16-byte blocks that differ from the clean page are put together. The hi-res versions are named by the checksum of the page, so they are made again for the finished page. The king horses are one more texture of `station_e` (45), and the golden pictures of the mythic weapons are three more behind it (46-48). `horse_cards` makes 45 and the pictures of the 41 officers of the game; each added officer and set draws its own one together with its other pictures (`mythic_cards.py --only`), so adding or removing somebody never draws the others again. Without `horse_cards` textures 45-48 are left out. The DLL accepts exactly the sizes in `STATION_SIZES`; the installer checks that and says so when it is another one.
+
+A page that was there in a larger version (the 4x portraits of the author's install, made on a graphics card) stays as large where it is the same; new parts of it are enlarged from 2x (`keep_larger`).
+
+**Sharp pictures of the officers** (`sharpen`): the picture of the loading screen and after a battle, the face beside messages and the large portraits go through Real-ESRGAN at the end of an install once the page HD pack has downloaded it, or by the command `portraits`. Nothing depends on it: without the programs, or when it fails, the install is complete with the softer pictures. texture_upscale.md, last two sections.
+
+**Effects** (`mgr_effects.py`). Orochi, Orochi X, Da Ji, Kiyomori, Sun Wukong, Tadakatsu and Keiji each have their own places in the effect bank. Each is built on the clean bank, then the places and textures are put together, so there is no build for every combination. With Orochi and Orochi X the five files are byte-identical to making one after the other by hand (2026-12-25).
+
+**Moveset sets** lie in `mods\movesets\<officer>\<set>\` and change nothing until the player chooses one on the page Movesets (`[Movesets]`). Removing a set, or the officer it is for, clears the choice.
+
+**Grounds** replace 12 and 3 files of the PS2 content (`Mod.makes`), so they have no file of their own as a mark. They are built on the terrain of the PS2 content (`--mod-base`), and that painting stays as the clean file: it is back when the entry goes off, and it stays when the build fails. In an install by hand they are told by the size of one file (`Mod.size_of`; the launcher reads the same from `check` in the catalogue).
+
+**`ui/skill_tree.bin`** has one row of 392 bytes per officer. It is written with 50 rows or more (one more for each officer from 50 on), never with fewer than the file that is there, and stays when an officer is removed: a shorter file would lock the later officers.
+
+**Layers.** Most change files everybody uses (`effect/*`, BulletData, WeaponModelData, three menu sheets, their 2x textures), so nothing is patched in place. For every file the game's `mods\` holds the version of the last mod that is on (order as in the table), else the clean one:
 
 - `dw6overhaul_install\mods_base\`: the clean files, moved there the first time a mod replaces them.
-- `dw6overhaul_install\mods_built\<id>\`: the built files, named by their sha256, and `build.json`. Meng Huo is built once for every choice of the mods before him (only `menghuo.kit` differs), so switching needs no disc after the first time. About 100 MB for both.
+- `dw6overhaul_install\mods_built\<id>\`: the built files, named by their sha256, and `build.json`. A mod that needs another game is built for every choice of the mods before it (only the steps in `table_steps` run again), so switching needs no disc after the first time. When a converter or something it imports changes, the entry counts as old and an update makes it again.
 - `install.json`: `mods`, `mod_files`, and `mods_busy` while files are being changed. Each change goes to the journal first. A run that was cut off is taken back and finished by the next one. When a file cannot be written, the clean files come back and the mods are off.
 - **Installing or removing components** puts the clean files back first and the mods on again afterwards. If the PS2 tables changed, the mods must be converted again: with the disc that happens by itself, without it they are switched off and the log says why.
 - **Files that were put there by hand** are left alone, and the entry says so.
-- The DLL must know the settings (`menghuo_level50` in `dinput8.dll`), else the tab asks for the overhaul first.
+- The DLL must know the settings (`menghuo_unlock_in_battle` in `dinput8.dll`), else the entry asks for the overhaul first.
 
-**In build_all** the steps run only when asked for (`--components mod_effects,mod_menghuo`), with `--empires-iso`, `--mod-base` (the clean tables and sheets) and `--mod-textures` (the installed hi-res textures). They have no manifest rows. `build_manifest.py` ignores Meng Huo's files when the scanned game has him.
+**In build_all** the steps run only when asked for (`--components mod_...`), with `--empires-iso`, `--mod-base` (the clean tables and sheets) and `--mod-textures` (the installed hi-res textures). They have no manifest rows. `build_manifest.py` ignores Meng Huo's files when the scanned game has him.
 
-**Another character** is one more `Mod` in `MODS` plus his build steps. It needs a DLL that has a slot for him.
+**Another officer or set is data only**, when their converter tables exist:
 
-**Tested (2026-12-24), on throwaway game folders, nothing in game:** all twelve changes between the four choices, from either starting order, compared with builds made by the converters alone; "none" gives the PS2-only files byte for byte; both together are byte-identical to the author's working files; wrong, missing and foreign discs; no PS2 content; a stop at each of the 181 file operations of switching off and on, then repaired; a locked file; components and mods together; full uninstall; the window driven by a script. Not tested: a real Empires disc of another region, a full PS2 build with the mods in one go.
+1. a row in `tools/newchars/officers.json` (`officers` or `sets`; the fields are explained there). It gives the build steps, the component `mod_<id>`, the entry of the manager and the files that make an old build old;
+2. an entry in `tools/manager/catalogue.json` with `"how": "mod"`, `"part": "<id>"`, the files that show it is there, and for an officer `switch` (the key in `[Content]`);
+3. for a set with a mythic weapon: its place in `SETS` of `tools/ui/mythic_cards.py`, the same as in `src/game/mythic_weapons.cpp`;
+4. a line in this table and in `docs/content_contract.md` (officer number and key).
+
+`tests/installer_test.py` names what is missing. The DLL must have a slot for the officer. Meng Huo, the Empires effects and the horses are not in the table: they have steps of their own.
+
+**Tested with the first two entries (2026-12-24), on throwaway game folders, nothing in game:** all twelve changes between the four choices, from either starting order, compared with builds made by the converters alone; "none" gives the PS2-only files byte for byte; both together are byte-identical to the author's working files; wrong, missing and foreign discs; no PS2 content; a stop at each of the 181 file operations of switching off and on, then repaired; a locked file; components and mods together; full uninstall; the window driven by a script. Not tested: a real Empires disc of another region, a full PS2 build with the mods in one go.

@@ -552,7 +552,7 @@ One event, ev42, deploys Cao Cao and Zhang Liao: msg 16 "Cao Cao's Forces have a
 | Rockslide hit (ev39 fired) | No rockslide (the log run) |
 |---|---|
 | ev43: Cao Cao, line 19, "What a mess you all have gotten into… regroup…" (also needs Wei ≥ 3 on the field), then msg 17 | — |
-| ev44 actA: Cao Cao, line 20, "The best way to counter a surprise attack…", then Zhang Liao, line 21, "Yes, my lord!…" | ev44 actB: Zhang Liao, line 32, "Charge! The enemy shall crumble before our might!" (stock voice 00099) |
+| ev44 actA: Cao Cao, line 20, "The best way to counter a surprise attack…", then Zhang Liao, line 21, "Yes, my lord!…" | ev44 actB: Zhang Liao, line 32, "Charge! The enemy shall…" (stock voice 00099) |
 | msg 18 "Zhang Liao is advancing toward the Wu main camp!" | msg 18 |
 
 - Both columns were seen in the logs: actA in `.log.2` (6:15-6:30), actB in the other three runs (§9.7.2).

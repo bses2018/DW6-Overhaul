@@ -20,4 +20,11 @@ void Changed();
 // Apply one setting by INI key with clamping. Returns false for unknown keys.
 bool Set(const char* key, double value);
 
+// What the menu shows of a setting. Unknown keys: Find returns false, Value 0.
+struct Limits {
+  double def, lo, hi;
+};
+bool Find(const char* key, Limits* out);
+double Value(const char* key);
+
 }  // namespace dw6::config

@@ -13,12 +13,25 @@ import struct
 import sys
 
 NODES, ROW = 49, 49 * 8
+STAND_IN = {41: 17, 42: 16, 43: 10, 44: 39, **dict.fromkeys(range(45, 51), 16), 46: 39, 47: 1, 48: 5}
 TEXT = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'menghuo_skill_tree.txt')
 
 
 def skill_rows(d):
     n = struct.unpack_from('<I', d)[0]
     return [d[o:o + s] for o, s in (struct.unpack_from('<2I', d, 4 + 8 * i) for i in range(n))]
+
+
+def with_row(tree, officer, row):
+    """The tree file with the row of an added officer. Longer files keep the rows of the others; rows that are missing in
+    between are those of the officers that the added ones stand on (kGuestTable in src/game/slot42_guests.h)."""
+    if len(tree) % ROW or len(tree) < 41 * ROW or len(row) != ROW:
+        raise ValueError('unexpected skill files')
+    rows = [tree[o:o + ROW] for o in range(0, len(tree), ROW)]
+    while len(rows) <= officer:
+        rows.append(rows[STAND_IN[len(rows)]])
+    rows[officer] = row
+    return b''.join(rows)
 
 
 def read_tree(path):

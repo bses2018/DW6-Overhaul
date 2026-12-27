@@ -22,6 +22,11 @@ void Ps2OnNewSave(uint8_t* save);
 void Ps2OnSaveLoaded(uint8_t* live);
 
 bool Ps2ContentActive();
+// The music pack of 43 streams is in use: tracks 40-42 exist and may be asked for.
+bool Ps2MusicPackActive();
+// For slot42.cpp: the hooks of the PS2 content that the added officers need, on their own when [Content] ps2_content is 0.
+// True if they are in place, also as part of the PS2 content. False: nothing was patched, or see the log.
+bool InstallOfficerSites();
 // roster.cpp's three save hooks (new save, both staging -> live copies) are in place.
 bool SaveHooksInstalled();
 

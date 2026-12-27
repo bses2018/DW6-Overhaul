@@ -99,6 +99,10 @@ class Image:
                 out.append((min(max(r, 0.0), a), min(max(g, 0.0), a), min(max(b, 0.0), a), a))
         return Image(w, self.h, out)
 
+    def doubled(self):
+        """every pixel four times: half() gives exactly this picture back, which resize() does not"""
+        return Image(2 * self.w, 2 * self.h, [self.px[y // 2 * self.w + x // 2] for y in range(2 * self.h) for x in range(2 * self.w)])
+
     def half(self):
         out, w = [], self.w
         for y in range(0, self.h, 2):
@@ -242,22 +246,63 @@ def icon(portrait, frame, size):
     return out
 
 
-def strip(portrait, sheet):
-    """The narrow half face: rim, shadow and outline are what all 41 stock strips have in common."""
-    w, h = 128, 368
-    cells = [sheet.get(n % 4 * w, n // 4 * h, w, h).px for n in range(0, 41, 2)]
-    dark = Image(w, h, [(26.0, 28.0, 34.0, 255.0)] * (w * h))
-    s = 1.17
-    face = portrait.crop(318, 96, round(w / s), round(h / s)).resize(w, h)
-    dark.paste(face, 0, 0)
+def strip_frame(sheet):
+    """What all 41 stock strips have in common, for each pixel: (share of the face, the rest: rim, outline and shadow).
+
+    The rim is mixed with the face under it. How much of the face shows is how much the 41 pictures differ there, against
+    how much they differ a little further in; what remains of their mean without that share is the rim.
+    sheet.exact: without a 2x version the stock pixels as they are, so that the rim stays as sharp as theirs."""
+    w, h, deep = 128, 368, 5
+    cells = [sheet.exact(n % 4 * w, n // 4 * h, w, h).px for n in range(41)]
+    alpha = [sum(c[i][3] for c in cells) / 41 for i in range(w * h)]
+    full = [a > 250 for a in alpha]
+    disc = sorted((x * x + y * y, x, y) for x in range(-deep, deep + 1) for y in range(-deep, deep + 1) if x * x + y * y <= deep * deep)
+    core = set()
+    for y in range(deep, h - deep):
+        for x in range(deep, w - deep):
+            if full[y * w + x] and all(full[(y + b) * w + x + a] for _, a, b in disc[-20:]):
+                core.add((x, y))
+    reach = sorted((x * x + y * y, x, y) for x in range(-12, 13) for y in range(-12, 13))
+    known = {}
+
+    def look(x, y):
+        """mean of each colour, and how much the pictures differ"""
+        if (x, y) not in known:
+            v = [c[y * w + x] for c in cells]
+            mean = [sum(p[c] for p in v) / 41 for c in range(3)]
+            known[x, y] = mean, math.sqrt(sum((p[c] - mean[c]) ** 2 for p in v for c in range(3)) / 123)
+        return known[x, y]
     out = []
     for i in range(w * h):
-        vals = [c[i] for c in cells]
-        mid = [sorted(v[c] for v in vals)[len(vals) // 2] for c in range(4)]
-        spread = sum(sum(abs(v[c] - mid[c]) for v in vals) / len(vals) for c in range(3)) / 3
-        t = min(1.0, max(0.0, (spread - 6) / 14)) if mid[3] > 200 else 0.0
-        out.append(tuple(mid[c] * (1 - t) + dark.px[i][c] * t for c in range(4)))
-    return Image(w, h, out)
+        x, y = i % w, i // w
+        if (x, y) in core:
+            out.append((1.0, (0.0, 0.0, 0.0, 255.0)))
+            continue
+        near = []
+        if alpha[i] > 128:
+            for _, a, b in reach:
+                if (x + a, y + b) in core:
+                    near.append(look(x + a, y + b))
+                    if len(near) == 6:
+                        break
+        mean, spread = look(x, y)
+        share, rest = 0.0, mean
+        if near:
+            share = min(1.0, spread / max(1.0, sum(n[1] for n in near) / len(near)))
+            share = 0.0 if share < 0.05 else share
+            rest = [max(0.0, mean[c] - share * sum(n[0][c] for n in near) / len(near)) for c in range(3)]
+        out.append((share, (*rest, alpha[i])))
+    return out
+
+
+def strip(portrait, sheet):
+    """The narrow half face, in the frame of the stock strips."""
+    w, h = 128, 368
+    dark = Image(w, h, [(26.0, 28.0, 34.0, 255.0)] * (w * h))
+    s = 1.17
+    dark.paste(portrait.crop(318, 96, round(w / s), round(h / s)).resize(w, h), 0, 0)
+    return Image(w, h, [tuple(min(rest[3], rest[c] + share * p[c]) for c in range(3)) + (rest[3],)
+                        for (share, rest), p in zip(strip_frame(sheet), dark.px)])
 
 
 def row_colours(im, pick):
@@ -367,6 +412,9 @@ def draw(job):
     class Doubled:
         def get(self, x, y, w, h):
             return source(x // 2, y // 2, w // 2, h // 2)
+
+        def exact(self, x, y, w, h):
+            return self.get(x, y, w, h) if two else one.get(x // 2, y // 2, w // 2, h // 2).doubled()
     if label == 'pack':
         return (label, *officer_pack(disc, pc_dir, source(60 % 8 * 128, 60 // 8 * 128, 128, 128)))
     if label == 'icon':

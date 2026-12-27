@@ -114,7 +114,8 @@ Related: `engine_extension.md` §1.11 (phase 1 select design), §2 (patch table)
 - **Every idle frame.** `row = rows[col][sel[col]]` (0x5A3663, C-SELREAD1),
   then `+0x74AC = row` and `+0x74B0 = row >= 0x11 ? 0xB : 2`.
 - **Pad bits.** Pressed bits are at 0x75BEF8; repeat/held bits are at
-  0x75BEE8. Which physical buttons they are was not traced.
+  0x75BEE8. 0x800/0x1000 are up/down, 0x2000/0x4000 left/right
+  (`music_menu.md`, section 3.1).
   - `0x75BEF8 & 8` confirms: it opens the tab panel (phase 2).
   - `& 4` cancels.
   - `0x75BEE8 & 0x800` / `& 0x1000`: column -1 / +1 mod column count. Then
@@ -450,8 +451,7 @@ owner, and `struct { bool on; int col, slot, row; } g_pend`.
   out-of-range descriptors, and rows 20-23 load bad texture pointers. Treat
   this as a crash risk; phase 1 is affected too.
 - **Pad bit names** (low). 0x2000 and 0x4000 are "slot −1 / +1" by code;
-  which physical button that is was not traced. It does not matter for the
-  patch.
+  they are left and right (`music_menu.md`, section 3.1).
 - **Other `*4+0x54` hits** (low). They were classified as other classes or
   ESP-relative by address range, not traced individually. No access to this
   object's ring fields exists outside the class.

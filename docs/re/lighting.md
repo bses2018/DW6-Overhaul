@@ -292,8 +292,8 @@ Built 2026-12-13, not yet tested in game. Files: `src/hdr/0x8E2D6485.ps_2_0.hlsl
 
 | ini (`dw6overhaul.ini`) | Menu (L3+R3 / F10; also ReShade's Home page), section | Default | Range | Meaning |
 |---|---|---|---|---|
-| `[Quality] bloom_strength` | Image Quality: "Bloom strength" (`ov_bloom_strength`) | 1.0 | 0-2 | Multiplies the clamped bright-pass output. The blur and the composite are linear, so this equals scaling the bloom weight B. 0 = no bloom. |
-| `[Quality] bloom_threshold` | Image Quality: "Bloom threshold" (`ov_bloom_threshold`) | 0.0 | 0-0.8 | Added to the per-map T (0.10-0.35, §2.2). +0.3 to +0.5 limits the glow to highlights. |
+| `[Quality] bloom_strength` | Graphics: "Bloom strength" (`ov_bloom_strength`) | 1.0 | 0-2 | Multiplies the clamped bright-pass output. The blur and the composite are linear, so this equals scaling the bloom weight B. 0 = no bloom. |
+| `[Quality] bloom_threshold` | Graphics: "Bloom threshold" (`ov_bloom_threshold`) | 0.0 | 0-0.8 | Added to the per-map T (0.10-0.35, §2.2). +0.3 to +0.5 limits the glow to highlights. |
 | `[HDR] hdr_highlight_strength` | HDR: "Highlights" (`ov_hdr_highlight_strength`) | 1.0 | 0-3 | Fix 3, §9.3 |
 
 - Old ini files keep working. `config::Load` uses the default for a missing key and writes it back. The fields are appended to `DW6OV_Settings`, and the add-on checks `struct_size` before reading them. With an older `dinput8.dll`, or none, the add-on uses its own slider values, stored by RenoDX in ReShade.ini.

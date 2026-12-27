@@ -92,15 +92,15 @@ OVERRIDES = {
         # PS2 25 Cao Zhang (185,515) has no PC twin; PC 22 Zhu Ling (185,495, same owner, unused) is
         # the officer next to Han Hao that Ling Tong's event 32 waits for
         'slots': {25: 22},
-        # "I cannot concentrate on this prayer..." (03288); the fire ships, "Huang Gai has resumed
-        # moving toward the fire ships!" (same branches on Zhuge Liang being played)
+        # "I cannot concentrate on this prayer..." (03288); the fire ships, Huang Gai moves on
+        # towards them (same branches on Zhuge Liang being played)
         'anchors': {54: 98, 64: 122},
         # Zhuge Liang withdraws (03297, "Zhuge Liang has withdrawn!"); PS2 69 gives Yue Ying an
         # else-branch where he stays and fights beside her (03780/03781)
         'pairs': {69: 117},
         'decide': {
             48: 'reproduced by the PC 76 hand patch (Yue Ying reaching the altar springs the ambush)',
-            55: 'reproduced by the PC 99 hand patch (no "Anyone who is free, go to the altar" for Yue Ying)',
+            55: 'reproduced by the PC 99 hand patch (no call to the altar for Yue Ying)',
             71: "kept PC: PS2 Huang Gai stop/go loop (excluded for Ling Tong, whose event 68 orders "
                 "Huang Gai instead); the PC loop is PC 124/125",
         },

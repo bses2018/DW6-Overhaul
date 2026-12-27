@@ -18,12 +18,13 @@ import sys
 from collections import Counter
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path[:0] = [HERE, os.path.join(os.path.dirname(HERE), 'anim')]
+sys.path[:0] = [HERE, os.path.join(os.path.dirname(HERE), 'anim'), os.path.join(os.path.dirname(HERE), 'moveset')]
 import empires  # noqa: E402
 import effects_ps3 as fx  # noqa: E402
 import g1a  # noqa: E402
 import g1m_ps3  # noqa: E402
 import moveset_ps3 as ms  # noqa: E402
+import victory_camera as VC  # noqa: E402
 
 PILLAR = 147, 'W147_SoldierRapier0', (144, 145, 146)       # weapon model, file, rows of WeaponData
 ON_XU_ZHU = 54, 'W054_Kyocho0', (51, 52, 53)
@@ -38,6 +39,9 @@ ROCK = 174                            # stands in for the coconut (always loaded
 EFFECT = {197: 192, 198: 193}
 NEW_EFFECT = {199: 273, 200: 274, 233: 174, 234: 201, 235: 232, 276: 233, 277: 267, 292: 142, 293: 143}
 EFFECT.update(NEW_EFFECT)
+# Victory and defeat camera: Empires entry 688 holds 34 cameras x 2 (won, lost), number 33 is his. Here it follows the
+# 28 cameras of the PC and the six of the PS2 movesets; must match g_wincam_own in src/game/ps2content.cpp.
+CAMERAS, HIS_CAMERA, CAMERA = 688, 33, 34
 
 
 def rec(block, r):
@@ -145,6 +149,21 @@ def joint_ids(g1m):
     return struct.unpack_from(f'<{count}H', g1m, off + 28)
 
 
+def cameras(wlview, archive):
+    """camera/wlview.bin with his camera. Without the PS2 disc the six places before it repeat the camera those
+    movesets have without it, because the DLL uses the places as soon as they are there."""
+    have = VC.container(wlview)[:2 * CAMERA]
+    for motion_set, cam in VC.PORT_CAMS[len(have) // 2 - VC.STOCK_CAMS:]:
+        if cam != len(have) // 2:
+            raise SystemExit(f'wlview.bin: {len(have)} entries')
+        have += have[2 * VC.STOCK_MAP[motion_set]:][:2]
+    raw = archive.load(CAMERAS)
+    for mode in (0, 1):
+        start, size = struct.unpack_from('>2I', raw, 4 + 8 * (2 * HIS_CAMERA + mode))
+        have.append(ms.convert_g1a(raw[start:start + size]))
+    return VC.pack_container(have)
+
+
 def main():
     on_xu_zhu = '--on-xu-zhu' in sys.argv
     if on_xu_zhu:
@@ -227,6 +246,7 @@ def main():
         mine = 'guests/menghuo/'
         costumes = [g1m_ps3.convert_g1t(archive.load(i)) for i in
                     (empires.MENG_HUO['costume_a'], empires.MENG_HUO['costume_b'])]
+        files['camera/wlview.bin'] = cameras(base('camera/wlview.bin'), archive)
         files |= {mine + 'moves.bin': moveset, mine + 'preview.bin2': preview,
                   mine + 'body.g1m': g1m_ps3.convert_g1m(archive.load(empires.MENG_HUO['body'])),
                   mine + 'costume_a.g1t': costumes[0], mine + 'costume_b.g1t': costumes[1]}

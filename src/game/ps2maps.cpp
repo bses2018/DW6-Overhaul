@@ -105,7 +105,7 @@ constexpr NewMap kNew[kNewMaps] = {
 enum Fam {
   F_MM, F_AREA, F_ALG, F_MODELH, F_MODELM, F_MODELL, F_MODELC, F_MODELR, F_MODELG1T, F_GROUND,
   F_LOW, F_OPL2, F_OPL2W, F_COLL, F_SDF, F_NOENTER, F_SOUKA, F_BURNED, F_SLOPECELL, F_STEP,
-  F_ACT, F_WINCAM, F_COUNT
+  F_ACT, F_WINCAM, F_FARSDF, F_FARG1T, F_COUNT
 };
 struct Family {
   uint16_t base;
@@ -138,6 +138,8 @@ const Family kFam[F_COUNT] = {
     {0x2F8, "stage\\cell\\S%02d-step.bin", true},
     {0x36E, "stage\\action\\S%02d-Act.bin", true},
     {0x605, "action\\location\\WinCamera%02d.bin", true},
+    {0x225, "stage\\ground\\stage%02dfar.sdf", false},  // mountains on the horizon: read only when the far flag is set
+    {0x26A, "stage\\ground\\stage%02dfar.g1t", false},
 };
 constexpr const wchar_t* kGimmickPath = L"mods\\ps2\\common\\gimmickpac-%02d.bin";  // 1720 bytes
 constexpr uint32_t kGimmickSize = 0x6B8;  // 40 records x 43 bytes, one gimmickpac sub-file
@@ -629,7 +631,7 @@ void BuildTables() {
     const int n = m - kFirstNewMap;
     const int d = n < 0 ? 0 : kNew[n].donor;
     g_water[m] = 0;  // set in RegisterFiles when the map ships an Opl2w
-    g_far[m] = 0;    // no stageNNfar.sdf / far.g1t
+    g_far[m] = 0;    // set in RegisterFiles when the map ships stageNNfar.sdf and far.g1t
     g_eb74[m] = g_eb74[d];
     g_eb8c[m] = g_eb8c[d];
     g_eba8[m] = g_eba8[d];
@@ -961,6 +963,8 @@ const Site kSites[] = {
     {"F-OPL2W", 0x48B062, 5, "\x05\xE0\x01\x00\x00", kSet, S_FILE, EAX, EAX, F_OPL2W, kBytesOk},
     {"F-COLL", 0x492D54, 5, "\x05\xF7\x01\x00\x00", kSet, S_FILE, EAX, EAX, F_COLL, kBytesOk},
     {"F-SDF", 0x497EEF, 6, "\x81\xC6\x0E\x02\x00\x00", kSet, S_FILE, ESI, ESI, F_SDF, kBytesOk},
+    {"F-FARSDF", 0x49891C, 6, "\x81\xC6\x25\x02\x00\x00", kSet, S_FILE, ESI, ESI, F_FARSDF, kBytesOk},
+    {"F-FARG1T", 0x4987D4, 6, "\x81\xC1\x6A\x02\x00\x00", kSet, S_FILE, ECX, ECX, F_FARG1T, kBytesOk},
     {"F-NOENTER", 0x48261D, 6, "\x8D\x87\x81\x02\x00\x00", kSet, S_FILE, EDI, EAX, F_NOENTER, kBytesOk},
     {"F-SOUKA", 0x482637, 6, "\x8D\x8F\xAF\x02\x00\x00", kSet, S_FILE, EDI, ECX, F_SOUKA, kBytesOk},
     {"F-BURNED", 0x482657, 6, "\x8D\x97\xC6\x02\x00\x00", kSet, S_FILE, EDI, EDX, F_BURNED, kBytesOk},
@@ -970,6 +974,7 @@ const Site kSites[] = {
     {"F-WINCAM", 0x4EE274, 5, "\x05\x05\x06\x00\x00", kSet, S_FILE, EAX, EAX, F_WINCAM, kBytesOk},
     // Size reads folded into the entry table: mov reg,[eax+ecx*4+0x240+base*0x14], ecx = map*5.
     {"Z-SDF", 0x497EC3, 7, "\x8B\xBC\x88\x58\x2B\x00\x00", kTemp, S_FILESIZE, ECX, ECX, F_SDF, kBytesOk},
+    {"Z-FARG1T", 0x4987AA, 7, "\x8B\xB4\x88\x88\x32\x00\x00", kTemp, S_FILESIZE, ECX, ECX, F_FARG1T, kBytesOk},
     {"Z-ACT", 0x4CF3A0, 7, "\x8B\x94\x88\xD8\x46\x00\x00", kTemp, S_FILESIZE, ECX, ECX, F_ACT, kBytesOk},
     // Stage setup (FUN_00490280, esi = map, edi = stage): `mov byte [esi+edi+0x28018],1` indexes a two-entry
     // per-viewport array by map id, so stock maps 2-22 already write past it (maps 12-21 into viewport 0's
@@ -1225,6 +1230,9 @@ void RegisterFiles() {
     // Water flag (0x74EB44 row, copied to stage+0x27FC0): FUN_0048b040 loads Opl2w only when it is set and
     // fails the stage load if the file is missing, so it follows the file (Tong Gate; ps2_maps.md water).
     g_water[map] = g_registered[n] && g_file[n][F_OPL2W] >= 0 ? 1 : 0;
+
+    // Far ground flag (0x74EB5C row): loads, draws and moves stageNNfar (docs/re/ps2_maps.md "Horizon").
+    g_far[map] = g_registered[n] && g_file[n][F_FARSDF] >= 0 && g_file[n][F_FARG1T] >= 0 ? 1 : 0;
 
     // gimmickpac record set: 0xFF in byte 0 is "no gimmick" (FUN_00541350).
     std::memset(g_gimmick[n], 0xFF, kGimmickSize);

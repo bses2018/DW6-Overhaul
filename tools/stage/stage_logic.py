@@ -4,7 +4,7 @@ plus files.tsv (all 23 archive files per map, with source, method and confidence
 Static, standard library only. Run with `python -I`. Nothing is written under `DW6 PC/`.
 
     python -I stage_logic.py build [K ...]     area, alg, Act, WinCamera, gimmickpac sub-file, sndstg,
-                                               stageNN.g1t / stageNNlow.g1t (+ a copy of stageNN.sdf)
+                                               stageNN.g1t / stageNNlow.g1t (+ stageNN.sdf with finer hills)
                                                into extracted/port/stage_maps/ps2_KK/  (default 23-27),
                                                and extracted/port/stage_maps/gimmickpac.bin (29 entries)
     python -I stage_logic.py validate          every conversion rule against the stock maps 0-22, and the
@@ -32,6 +32,8 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+import hills  # noqa: E402
+import horizon  # noqa: E402
 import sdf  # noqa: E402
 import terrain  # noqa: E402
 import ps2fmt  # noqa: E402
@@ -211,7 +213,20 @@ def build(k):
         painted = os.path.join(SDF_DIR, dst)   # ground_paint.py's pair (sdf_compile.py writes it), else the donor's
         shutil.copyfile(painted if os.path.exists(painted) else os.path.join(PC, 'stage', 'ground', src),
                         os.path.join(od, dst))
-    shutil.copyfile(os.path.join(SDF_DIR, 'stage%02d.sdf' % nn), os.path.join(od, 'stage%02d.sdf' % nn))
+    # the terrain with finer hills outside the walkable ground (hills.py, ps2_maps.md "Finer hills")
+    s = sdf.load(os.path.join(SDF_DIR, 'stage%02d.sdf' % nn))
+    rep = hills.finish(os.path.join(od, 'stage%02d-NoEnter.celbin' % nn), os.path.join(od, 'S%02d-Opl2.bin' % nn), nn, s)
+    data = sdf.write(s)
+    errs = sdf.check(sdf.parse(data), strict_cover=True)
+    if errs:
+        raise SystemExit('stage%02d.sdf: %s' % (nn, '; '.join(errs[:3])))
+    with open(os.path.join(od, 'stage%02d.sdf' % nn), 'wb') as f:
+        f.write(data)
+    print('  hills: %s' % rep)
+    far = horizon.from_pc(nn, os.path.join(PC, 'stage', 'ground'))     # mountains on the horizon, maps 26 and 27
+    for name, blob in zip(('stage%02dfar.sdf', 'stage%02dfar.g1t'), far or ()):
+        with open(os.path.join(od, name % nn), 'wb') as f:
+            f.write(blob)
     files = {
         'area%02d.bin' % nn: ps2fmt.load(37 + k),
         'alg%02d.bin' % nn: convert_alg(k),
@@ -287,7 +302,7 @@ def validate():
 # (group, archive path pattern, local name pattern, method, source, confidence, note)
 FILES = [
     ('ground', 'stage/ground/stage{nn}.sdf', 'stage{nn}.sdf', 'derive', 'PS2 1032+k part 0 heights; layers from PC donor S{dn}', 'med',
-     'compiled by sdf_compile.py (§8); copy of extracted/port/stage/sdf/stage{nn}.sdf'),
+     'compiled by sdf_compile.py (§8), hills made finer by hills.py'),
     ('ground', 'stage/ground/stage{nn}.g1t', 'stage{nn}.g1t', 'derive', 'PC stage{dn}.g1t layers; blend maps painted from PS2 STEP 1144+k + briefing 948+k', 'med',
      'ground_paint.py (§13.3): the donor\'s DXT5 layers, new DXT3 blend maps; SDFT/SDFC from the same paint; verified against the SDF'),
     ('ground', 'stage/ground/stage{nn}low.g1t', 'stage{nn}low.g1t', 'derive', 'PC stage{dn}low.g1t fit + the painted weights', 'med',

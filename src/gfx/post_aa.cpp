@@ -23,6 +23,12 @@
 // every switch, i.e. release and recreate three 4K render targets, sometimes
 // every frame (a hitch each time), and left the real frame without AA because
 // the one pass per frame was spent (framerate.md 8.3).
+//
+// The game creates its shaders anew for every battle and frees them after it, so
+// a later shader can get the address of an old composite shader. An address is
+// forgotten as soon as another shader is created there (Hook_CreatePixelShader).
+// Without that, the pass ran after the draw of some effect in the middle of the
+// scene and, with scene_msaa on, the life bars vanished (antialiasing.md 7.8).
 #include "gfx/post_aa.h"
 
 #include <windows.h>
@@ -35,7 +41,9 @@
 #include "core/hooks.h"
 #include "core/log.h"
 #include "core/pacing.h"
+#include "gfx/aura_glow.h"
 #include "gfx/d3d9_hooks.h"
+#include "gfx/scene_msaa.h"
 #include "gfx/shaders/smaa/AreaTex.h"
 #include "gfx/shaders/smaa/SearchTex.h"
 #include "post_aa_ps.h"
@@ -459,16 +467,27 @@ bool RunPass(IDirect3DDevice9* dev) {
 void AfterDraw(IDirect3DDevice9* dev) {
   if (!g_current_is_composite || g_done_this_frame || g_in_pass || g_failed) return;
   if (config::Get().post_aa == 0) return;
+  if (scene_msaa::g_active) return;  // never the composite: that comes after the scene pass, before the icons
   if (RunPass(dev)) g_done_this_frame = true;
 }
 
+// The composite shaders by address, the latest 16 (four per battle).
 IDirect3DPixelShader9* g_composite[16] = {};
-int g_composite_count = 0;
+int g_composite_next = 0;
 
 bool IsComposite(IDirect3DPixelShader9* ps) {
-  for (int i = 0; i < g_composite_count; ++i)
-    if (g_composite[i] == ps) return true;
+  for (IDirect3DPixelShader9* c : g_composite)
+    if (c == ps) return true;
   return false;
+}
+
+// A new shader at `ps`: whatever was known about that address is over. True if it was a composite shader's.
+bool Forget(IDirect3DPixelShader9* ps) {
+  bool known = false;
+  for (IDirect3DPixelShader9*& c : g_composite)
+    if (c == ps) c = nullptr, known = true;
+  if (g_current_ps == ps) g_current_ps = nullptr, g_current_is_composite = false;
+  return known;
 }
 
 HRESULT STDMETHODCALLTYPE Hook_CreatePixelShader(IDirect3DDevice9* dev, const DWORD* code,
@@ -479,14 +498,18 @@ HRESULT STDMETHODCALLTYPE Hook_CreatePixelShader(IDirect3DDevice9* dev, const DW
     hr = o_CreatePixelShader(dev, code, out);
   }
   if (SUCCEEDED(hr) && code != nullptr && out != nullptr && *out != nullptr) {
+    bool reused = Forget(*out);
     const size_t size = ShaderSize(code);
     const uint32_t crc = size ? Crc32(reinterpret_cast<const uint8_t*>(code), size) : 0;
     for (uint32_t h : kCompositeHashes) {
-      if (crc == h && g_composite_count < 16) {
-        g_composite[g_composite_count++] = *out;
+      if (crc == h) {
+        g_composite[g_composite_next] = *out;
+        g_composite_next = (g_composite_next + 1) % 16;
         LOG("post_aa: composite shader 0x%08X", crc);
+        reused = false;
       }
     }
+    if (reused) LOG("post_aa: shader 0x%08X has the address of an earlier battle's composite shader", crc);
   }
   return hr;
 }
@@ -509,6 +532,7 @@ HRESULT STDMETHODCALLTYPE Hook_DrawPrimitive(IDirect3DDevice9* dev, D3DPRIMITIVE
 HRESULT STDMETHODCALLTYPE Hook_DrawIndexedPrimitive(IDirect3DDevice9* dev, D3DPRIMITIVETYPE type, INT base,
                                                     UINT min_index, UINT num_vertices, UINT start, UINT count) {
   const HRESULT hr = o_DrawIndexedPrimitive(dev, type, base, min_index, num_vertices, start, count);
+  aura_glow::OnDrawIndexed(dev, type, base, min_index, num_vertices, start, count);  // the evolved outfit's outline
   pacing::OnDraw(count);
   AfterDraw(dev);
   return hr;

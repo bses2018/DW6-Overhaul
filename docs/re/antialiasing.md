@@ -166,7 +166,7 @@ Textures cannot be multisampled, but the game's target can be replaced on the de
 
 ## 5. What to look at in game
 
-1. **Anti-aliasing = SMAA** (overlay > Image Quality, or the add-on's Image Quality section).
+1. **Anti-aliasing = SMAA** (overlay > Graphics, or the add-on's Graphics section).
    - Compare edges on buildings, gates and spears against FXAA, and texture sharpness on the ground. The HUD must stay crisp.
    - With HDR on, check that bright sky edges are smoothed and that there is no colour shift.
    - The log should show `post_aa: SMAA 1x on 3840x2160, frame format 113`. `SMAA setup failed, using FXAA` means it fell back.
@@ -272,5 +272,16 @@ scene_msaa: off for this session: <reason>
 `scene_msaa_test` (456 checks on the author's card) runs the same core on synthetic frames, 8-bit and FP16 at 2x, 4x and 8x: edge pixels take mixed values (none without MSAA; 1843, 2626 and 3109 at 1280x720), depth survives an off-screen pass in the middle, icons behind the scene stay hidden, values of 4.0 pass unclamped, the target can be redirected the way the add-on does it, both binding orders, partial copies, Reset with a change of size, and each failure path ends in the stock frame.
 
 Only the game can show: that every pass inside `FUN_0040b410` is one of the kinds above, the behaviour together with the real ReShade add-on, and the true GPU cost.
+
+### 7.8 Fixed: life bars that vanished (stale composite shaders)
+
+Symptom: names and life bars over units' heads gone for a whole battle, or only while one attack was drawn (Zhang He's swings), with `scene_msaa` on. The log said `pass left alone: the overhead icons use another depth surface`.
+
+- **Cause:** `post_aa.cpp` knows the game's four composite shaders by address. The game creates them anew for each battle and frees them afterwards, and Direct3D gives the freed addresses to other shaders. From the second battle of a session on, some scene or effect shader could therefore pass for the composite. **[proven: address reuse and the whole chain reproduced by `post_aa_test`; which shader of the game it was is not known]**
+- **Chain:** the SMAA pass then ran after that shader's first draw, in the middle of the multisampled scene. It noted the bound target and depth surface (the multisampled pair) and put them back through the hooks, so the MSAA core took them for the game's own. The core did not give the scene's depth surface back, the engine still believed it was bound (`FUN_006251b0` only sets what differs from its own record), and the icon pass was left alone. The icons then went to a normal target with a multisampled depth surface: draws with a depth test are lost, draws without one (the composite, the interface) are not, so only names and bars were missing. The real composite got no post-AA in such a frame.
+- **Evidence from logs:** no first battle of a session ever lost an icon pass. Later ones did with six different officers, in one battle for some frames, in others for all of them.
+- **Also fixed:** only the first 16 shaders were noted, so from the fifth battle of a session on the composite could go without post-AA.
+- **Fix:** an address is forgotten when another shader is created there (log: `post_aa: shader .. has the address of an earlier battle's composite shader`); the latest 16 count; `post_aa` never runs during an MSAA pass; and the core takes its own multisampled pair, bound again by anyone during a pass, as the game's S and D. Each of the last two alone keeps the bars.
+- **Test:** `tests/post_aa_test.cpp` (45 checks; 7 fail with the code before the fix).
 
 Temporal anti-aliasing (DLAA, FSR, TAA) was studied separately and not built: dlaa.md.

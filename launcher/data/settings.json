@@ -1,0 +1,195 @@
+{
+ "about": "Made by launcher/make_settings.py from the in-game menu; do not edit.",
+ "settings": [
+  {
+   "section": "Display",
+   "key": "window_mode",
+   "default": 1
+  },
+  {
+   "section": "Display",
+   "key": "vsync",
+   "default": 0
+  },
+  {
+   "section": "Display",
+   "key": "fov_scale",
+   "default": 1
+  },
+  {
+   "section": "Display",
+   "key": "hud_mode",
+   "default": 0
+  },
+  {
+   "section": "Display",
+   "key": "high_refresh",
+   "default": 1
+  },
+  {
+   "section": "Loading",
+   "key": "fast_loading",
+   "default": 1
+  },
+  {
+   "section": "Display",
+   "key": "fps_limit",
+   "default": 0
+  },
+  {
+   "section": "Display",
+   "key": "fast_buffer_locks",
+   "default": 1
+  },
+  {
+   "section": "Display",
+   "key": "unpin_main_thread",
+   "default": 1
+  },
+  {
+   "section": "Quality",
+   "key": "post_aa",
+   "default": 2
+  },
+  {
+   "section": "Quality",
+   "key": "scene_msaa",
+   "default": 0
+  },
+  {
+   "section": "Quality",
+   "key": "anisotropy",
+   "default": 16
+  },
+  {
+   "section": "Quality",
+   "key": "shadow_scale",
+   "default": 4
+  },
+  {
+   "section": "Quality",
+   "key": "shadow_stable",
+   "default": 1
+  },
+  {
+   "section": "Quality",
+   "key": "draw_distance",
+   "default": 3
+  },
+  {
+   "section": "Quality",
+   "key": "crowd_detail",
+   "default": 2
+  },
+  {
+   "section": "Quality",
+   "key": "fog_scale",
+   "default": 3
+  },
+  {
+   "section": "Quality",
+   "key": "bloom_strength",
+   "default": 0
+  },
+  {
+   "section": "Quality",
+   "key": "bloom_threshold",
+   "default": 0
+  },
+  {
+   "section": "Quality",
+   "key": "movie_filter",
+   "default": 1
+  },
+  {
+   "section": "Quality",
+   "key": "movie_sharpness",
+   "default": 0.6
+  },
+  {
+   "section": "HDR",
+   "key": "hdr_enabled",
+   "default": 0
+  },
+  {
+   "section": "HDR",
+   "key": "hdr_peak_nits",
+   "default": 1000
+  },
+  {
+   "section": "HDR",
+   "key": "hdr_paper_white_nits",
+   "default": 203
+  },
+  {
+   "section": "HDR",
+   "key": "hdr_highlight_strength",
+   "default": 1
+  },
+  {
+   "section": "Gameplay",
+   "key": "renbu_mode",
+   "default": 1
+  },
+  {
+   "section": "Display",
+   "key": "keep_life_bars",
+   "default": 1
+  },
+  {
+   "section": "Quality",
+   "key": "renbu_aura",
+   "default": 0
+  },
+  {
+   "section": "Quality",
+   "key": "musou_glow",
+   "default": 0
+  },
+  {
+   "section": "Quality",
+   "key": "tome_aura",
+   "default": 1
+  },
+  {
+   "section": "Quality",
+   "key": "evolved_aura",
+   "default": 1
+  },
+  {
+   "section": "Quality",
+   "key": "evolved_aura_when",
+   "default": 0
+  },
+  {
+   "section": "Audio",
+   "key": "voice_language",
+   "default": 0
+  },
+  {
+   "section": "Input",
+   "key": "prompt_style",
+   "default": 0
+  },
+  {
+   "section": "Input",
+   "key": "console_layout",
+   "default": 1
+  },
+  {
+   "section": "Input",
+   "key": "stick_deadzone",
+   "default": 0.15
+  },
+  {
+   "section": "Menu",
+   "key": "menu_position",
+   "default": 2
+  },
+  {
+   "section": "Menu",
+   "key": "menu_pause",
+   "default": 0
+  }
+ ]
+}

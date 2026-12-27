@@ -65,6 +65,29 @@ static const Site42 kContentHooks[] = {
 #define HOOK(name, va, len, bytes) {#name, va, len, bytes},
 #include "game/slot42_content.inc"
 #undef HOOK
+#define HOOK_2(name, va, len, bytes) {#name, va, len, bytes},  // written only with an officer behind Meng Huo
+#include "game/slot42_content.inc"
+#undef HOOK_2
+#define HOOK_SHEETS(name, va, len, bytes) {#name, va, len, bytes},  // from the third added officer on
+#include "game/slot42_content.inc"
+#undef HOOK_SHEETS
+#define HOOK_FANS(name, va, len, bytes) {#name, va, len, bytes},    // with Xiao Qiao as a stand-in
+#include "game/slot42_content.inc"
+#undef HOOK_FANS
+#define HOOK_ENDS(name, va, len, bytes) {#name, va, len, bytes},    // with a weapon that is held in the middle
+#include "game/slot42_content.inc"
+#undef HOOK_ENDS
+#define HOOK_WIDE(name, va, len, bytes) {#name, va, len, bytes},    // with fans in another hand, or something else in hers
+#include "game/slot42_content.inc"
+#undef HOOK_WIDE
+#define HOOK_JOINTS(name, va, len, bytes) {#name, va, len, bytes},  // with another weapon for one whose own has joints
+#include "game/slot42_content.inc"
+#undef HOOK_JOINTS
+};
+static const Site42 kListSites[] = {
+#define HOOK_LISTS(name, va, len, bytes) {#name, va, len, bytes},   // with more than 13 officers in a kingdom
+#include "game/slot42_content.inc"
+#undef HOOK_LISTS
 };
 static const Site42& SiteOf(const char* name) {
   for (const auto& s : kContentHooks) if (!std::strcmp(s.name, name)) return s;
@@ -89,13 +112,14 @@ static Regs RunSite(const Site42& s, bool stock, Regs in) {
 static uint32_t Cond(const Regs& r) { return r.flags & 0xC1; }  // SF ZF CF
 static void ResetStack() { for (int i = 0; i < 32; ++i) g_stack[i] = 0x1000 + i; }
 
-// `set` puts the tested value where the site reads it; `his` is Meng Huo's.
+// `set` puts the tested value where the site reads it; `his` is Meng Huo's, and g_span - 1 more officers follow him.
+static int g_span = 1;
 template <class Set>
 static void Same(const char* name, int from, int to, int his, bool flags, Set set) {
   const Site42& s = SiteOf(name);
   int bad = 0;
   for (int v = from; v <= to; ++v) {
-    if (v == his || (his == 200 && v == 201)) continue;
+    if (his >= 0 && v >= his && v < his + (his == 200 && g_span == 1 ? 2 : g_span)) continue;
     Regs in = {0x11110000, 0x22220000, 0x33330000, 0x44440000, 0x55550000, 0x66660000, 0x77770000, 0};
     ResetStack();
     set(in, v);
@@ -128,6 +152,8 @@ static int map_tex(int model, int costume) {  // FUN_004ef840
 }
 static uint32_t Off(int file) { return 0x10000u * (file + 1); }
 
+#include "game/slot42_guests.h"
+#include "game/slot42_voice.h"
 #include "slot42_voice_test.inc"
 
 static void ContentTest(const std::vector<uint8_t>& exe, const std::wstring& data, const wchar_t* voice_file) {
@@ -150,7 +176,8 @@ static void ContentTest(const std::vector<uint8_t>& exe, const std::wstring& dat
   CHECK(units.size() == 467 * 72);
   std::memcpy(table, units.data(), units.size());
   const auto voice = Load(voice_file);
-  VoicePrepare(voice);
+  g_owners = {{0, voice, 0}};
+  VoicePrepare();
   const auto stock_voice = VoicePass();
   CHECK(CopyFileW(voice_file, (g_dir + L"mods\\guests\\menghuo\\voice.bin").c_str(), FALSE));
 
@@ -180,11 +207,11 @@ static void ContentTest(const std::vector<uint8_t>& exe, const std::wstring& dat
   const_cast<uint8_t*>(Slot42Records())[41 * 0xA8 + 4] = 88;
   DoStore();
   CHECK(U32(staging, 0x335C) == 41 && U32(staging, 0x3360) == 41 && staging[0x2BF6 + 6] == 41);
-  Slot42OnSaveWritten(staging);
+  WriteSave();
   std::memset(live, 0, kSize);
   Slot42OnNewSave(live);
   CHECK(Slot42Records()[41 * 0xA8 + 4] == 0 && Slot42Records()[41 * 0xA8 + 0xA4] == 1);
-  Slot42OnSaveRead(staging);
+  ReadSave();
   DoLoad();
   CHECK(U32(live, 0x335C) == 41 && U32(live, 0x3360) == 42);
   CHECK(live[0x2BF6 + 2] == 41 && live[0x2BF6 + 6] == 42);
@@ -444,7 +471,8 @@ static void ContentTest(const std::vector<uint8_t>& exe, const std::wstring& dat
           !std::memcmp(&table[332][3], &was[332][3], 60));
     CHECK(entries[0x46F][0] == 106 && entries[0x46F][1] == Off(6) && entries[0x46F][2] == 0 && entries[0x46F][3] == 0);
   }
-  VoiceCompare(stock_voice, VoicePass(), voice);
+  VoiceCompare(stock_voice, VoicePass());
+  TagTest(g_owners[0]);
 
   // Scenario files: Yi Ji moves, nothing else changes.
   int files = 0, moved = 0;

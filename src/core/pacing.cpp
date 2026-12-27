@@ -307,6 +307,20 @@ bool CheckRtss(bool say_absent) {
   return true;
 }
 
+// A Present of a second or more: Windows or the driver holds the picture back (seen once: twice 3.00 s, framerate.md 12).
+// Written at every frame_stats level, with the window that has the focus, so that the next one tells more.
+void LogStuckPresent(float ms) {
+  const HWND front = GetForegroundWindow();
+  DWORD pid = 0;
+  wchar_t cls[64] = L"";
+  if (front != nullptr) {
+    GetWindowThreadProcessId(front, &pid);
+    GetClassNameW(front, cls, 64);
+  }
+  LOG("pacing: Present held the game for %.0f ms; the focus is on %s (class %ls)", ms,
+      front == nullptr ? "no window" : pid == GetCurrentProcessId() ? "the game" : "another program", cls);
+}
+
 void LogHitch(float ms, uint8_t screen) {
   LOG("pacing: hitch %.2f ms (%s, median %.2f): loops %u, ticks %u; %s; timed: %s", ms, kScreenNames[screen],
       g_median[screen], g_cur_loops, g_cur_ticks, FormatWork(g_work, g_cur_loops).c_str(),
@@ -824,6 +838,7 @@ void OnPresent() {
                  static_cast<float>(Ms(g_shown)),
                  screen,
                  static_cast<uint8_t>(main)};
+    if (Ms(g_cur.t[kPresent]) >= 1000) LogStuckPresent(static_cast<float>(Ms(g_cur.t[kPresent])));
     if (ms > g_worst.ms) g_worst = Worst{ms, screen, now, g_cur_loops, g_cur_ticks, g_cur, g_work};
     if (g_level >= 2 && g_median[screen] > 0 && ms > g_median[screen] + kHitchMs &&
         g_hitch_lines < kMaxHitchLines) {

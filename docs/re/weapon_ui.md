@@ -53,7 +53,7 @@ The exe holds exactly **126** sprite records of size 256x168: 3 in 1024x1024 atl
 
 | Record | tex, id | Rect | Content |
 |---|---|---|---|
-| 0x713840 | 0, 0 | 0,0 720x720 | portrait |
+| 0x713840 | 0, 0 | 0,0 720x720 | portrait; also on the loading screen (0x5AB493) and after a battle (0x60A9A5), for both players |
 | 0x713850 | 0, 1 | **720,336** 256x168 | card, variant 0 (green) |
 | 0x713860 | 0, 2 | **720,0** | card, variant 1 (gold) |
 | 0x713870 | 0, 3 | **720,168** | card, variant 2 (blue) |
@@ -189,7 +189,7 @@ The ten bits are, in order: **Air Wave, Mystic Seal, True Musou, Leech, Concentr
 
 **Base damage** (0x4DAB61-0x4DAB9F): `attack^2 * move power / defence^2`. Attack = officer's attack stat * weapon attack / 100 (`FUN_00431360`), so weapon attack counts squared: 120 against 100 is x1.44. The multipliers below stack by multiplication (`FUN_004db1e0`).
 
-**Weapon attack** = byte table 0x716F78 (60 / 64 / 56 for the three weapons; WeaponData byte 3 with 60/70/50 is a stale copy nothing reads) + the record's bonus, cut to 100 in three readers: `FUN_00570580` (card), `FUN_00431360`, `FUN_0052d390`. `FUN_00431360` also cuts the product at 1000. A 120 weapon therefore needs both cuts raised; with only the first raised, an officer with 1000 attack gains nothing.
+**Weapon attack** = byte table 0x716F78 (60 / 64 / 56 for the three weapons; WeaponData byte 3 with 60/70/50 is a stale copy nothing reads) + the record's bonus, cut to 100 in `FUN_00570580` (card) and `FUN_00431360`. `FUN_0052d390` is the AI path: base table plus difficulty, no bonus and no cut at 100. `FUN_00431360` also cuts the product at 1000. A 120 weapon therefore needs both cuts raised; with only the first raised, an officer with 1000 attack gains nothing.
 
 | Id | Attribute | Effect |
 |---|---|---|
@@ -210,7 +210,7 @@ On officers (unit byte up to 0x2E) a second roll in `FUN_004db150`, same chances
 
 ### 4.2 Fire, ice and lightning [med]
 
-DW6 has no elemental weapons:
+CORRECTED (mythic_weapons.md 1.1): a weapon record does have an element, at +8 (fire, ice, lightning; the card draws its icon). The older notes below only show that no attribute NAME is elemental:
 - The exe's elemental strings are skill descriptions ("Nullifies fire elemental attacks", Volley fire/ice/lightning arrows, "Increases the damage of the special attack, Fire").
 - No elemental name appears among the weapon effects.
 

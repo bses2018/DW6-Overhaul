@@ -516,3 +516,14 @@ Validate in game by logging the peaks of `+0x27FC4`, `+0x27FDC`, `+0x27FE4`, `+0
 - The shadow-map coverage, for the receive pass beyond 8,000.
 - The `+0x2B558` list's filler.
 - Whether viewport 1's inline caster space is untouched in single player (only matters if `+0x2B55C` is ever raised).
+
+## 11. Ground detail radius (2026-12-26)
+
+The ground's layer textures are drawn within R cells (250 units) of the camera and fade into the baked picture `stageNNlow.g1t`: stock R = 30, fade from (R - 6) to (R - 1) cells = 6,000 to 7,250 units, on every map (ps2_maps.md 20.1).
+
+- R is written by the constructor `FUN_0048fae0` (0x48FB34 `C7 46 20 1E 00 00 00`) and read at 0x4ABF4A (cell window), 0x4AEB8B (start of the fade, `add eax,-6` at 0x4AEB8E) and 0x4AEBAD (end). [read in the exe, all `+0x20` accesses of both code ranges checked]
+- The window is cut out of the 5 x 5 patches of 32 cells round the camera's patch (floor), so R <= 64 always fits. [read]
+- Each of the 25 patches has its own index buffers of (33 >> 1)^2 x 0x30 bytes per layer, room for a whole patch; stock already fills whole patches. No buffer grows. [read]
+- The far ground (byte +5 = 1) takes neither path. Split screen starts its fade at 1,050 and keeps R = 30.
+- `ApplyStageDistances` runs at 0x4905E6, before the constructor (0x497E66) in the same load, and writes the constant on every path: stock and split screen 30 / -6, High 45 / -13 (fade 8,000-11,000), Ultra 62 / -21 (10,250-15,250).
+- Cost: the window is rebuilt when the camera enters another cell: 14,400 cell visits stock, 32,400 High, 61,504 Ultra (per 4 layers). Not measured in the game. [open]

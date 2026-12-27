@@ -1,23 +1,23 @@
 #pragma once
-// A 42nd officer slot (docs/re/character_import.md section 11). Stage A: the engine counts 42 officers and
-// "none" is 42 instead of 41, but slot 41 is locked, so nothing changes for the player.
+// Officer slots after the game's 41 (docs/re/character_import.md, sections 11 and 12): the engine counts more
+// officers, and "nobody" moves from 41 to the first number behind them. Who they are: slot42_guests.h.
 
 #include <cstdint>
 
+#include "game/slot42_guests.h"
+
 namespace dw6::game {
 
-constexpr int kStockOfficers = 41;
-constexpr int kOfficerCount = 42;  // the engine's "none" value too
 constexpr uint32_t kOfficerRecord = 0xA8;
 
-// Setting `menghuo`. Needs the PS2 content and roster.cpp's save hooks: they own the save copies this
-// module follows. Verifies every site first and patches nothing on a mismatch.
+// The settings of slot42_guests.h. Needs roster.cpp's save hooks and InstallOfficerSites of ps2content.cpp (with or without
+// the PS2 content): they own the save copies this module follows. Verifies every site first and patches nothing on a mismatch.
 void InstallSlot42();
 
-// The live officer records (kOfficerCount or more, kOfficerRecord bytes each), or null while the slot is off.
+// The live officer records (kOfficerRecord bytes each, up to the last added officer), or null while no slot is on.
 const uint8_t* Slot42Records();
 
-// Save hooks, called by roster.cpp and ps2content.cpp; no-ops while the slot is off.
+// Save hooks, called by roster.cpp and ps2content.cpp; no-ops while the slots are off.
 void Slot42OnNewSave(uint8_t* save);      // the save object at `save` was built with the new-save values
 void Slot42OnSaveLoaded(uint8_t* live);   // staging was copied into the live save (after the PS2 half)
 void Slot42BeforeStore(uint8_t* live);    // the live save is about to be copied to staging

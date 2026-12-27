@@ -62,7 +62,7 @@ FUN_0051c4e0 (per target)          // also FUN_0051d2e0
 **Reach extension (`FUN_004e42d0`).** The length becomes `(sx + extra) * scale`, with `scale = 1.0` and `extra` the sum of:
 - +100 if attack flag bit 27 is set;
 - +100 if the linked unit at `actor+0x26C` has byte `+10 == 0x40`. This is a linked actor (set mutually with `+0x2F8` by `FUN_004ff8b0`, probably the mount), **not** a weapon object, so it has nothing to do with weapon model id 64 [med];
-- +50 × combo level (`actor+0x11D`), for variant-0 weapons (row % 3 == 0) with skill `0x2010` and without `0x5E00`.
+- +50 × Renbu rank (`actor+0x11D`, 0-3), for Standard weapons (row % 3 == 0), if the flags of the attack record have bit 4 (square) or bit 13 (Musou) and none of the bits in `0x5E00`. `0x2010` and `0x5E00` are masks of these flags (`FUN_004751b0`), **not skills**: every officer with a Standard weapon gets up to +150 in squares and Musou. The same length stretches the trail and the light of the Musou (`new_characters.md` 10).
 
 For weapon hit types, families 2, 15 and 38 return before any of this; their chains are extended in `FUN_004e4110` instead. Families 1, 5 and 16 have their own hit geometry in `FUN_0051c4e0`/`FUN_0051d2e0` (`docs/re/movesets.md`). None of the six is affected.
 
@@ -500,7 +500,7 @@ The rules, in order:
 
 | PS2 effect | PC effect (byte) | Rows | Conf | Note |
 |---|---|---|---|---|
-| 294 | **224** (0x64), scale 1.0 | 12, 42, 48, 54, 58, 70, 90, 134, 216 | med | Since 1.1.0: effect and scale of the stock bow and crossbow bullets (rows 8 and 10, bit 18 set like the bolts): sprites of 50-200 units, count 20. Empires' own bolt effect (274) has 120-280 units at scale 0.2, count 20. Not seen in game yet. **Until 1.0.2 it was 287** (rule 2 via PS2 290), whose PC version has sprites of 2,200-2,400 units: a player saw 'massive purple shockwaves'. The kit still ships `mods/effect/efffix.bin` with 287's count at 8 (unused): the Mods tab builds on that file. |
+| 294 | **224** (0x64), scale 1.0 | 12, 42, 48, 54, 58, 70, 90, 134, 216 | med | Since 1.1.0: effect and scale of the stock bow and crossbow bullets (rows 8 and 10, bit 18 set like the bolts): sprites of 50-200 units, count 20. Empires' own bolt effect (274) has sprites of 150-280 units in the file and the row's size 0.2, count 20. Measured offline (2026-12-26, `tools/moveset/effect_size.py`): 224 = 50x50 and 20x200 units, 287 = 2,200x2,200 to 2,400x2,400 with two of 600 in front. Published since 1.1.0; not seen in game yet. **Until 1.0.2 it was 287** (rule 2 via PS2 290), whose PC version has sprites of 2,200-2,400 units: a player saw 'massive purple shockwaves'. The kit still ships `mods/effect/efffix.bin` with 287's count at 8 (unused): the Mods tab builds on that file. |
 | 298 | **222** (0x62) | 82 | med | Rule 2: PS2 225 at 0.98. PC 222 is the common wave of bullets 199–201. |
 | 299 | **210** (0x56) | 179, 180 | med | Rule 1: identical rows PC 76/77. The content match (rule 2) would give 186. |
 | 300 | **190** (0x42) | 75 | high | Rule 1 |
@@ -588,7 +588,7 @@ Per attacker and target, `FUN_0051c4e0` (and `FUN_0051d2e0`) runs the steps belo
 | 0x1E7C00 | `FUN_00520370` | Hit-object fields are PC + 0xC; the weapon row is actor `+1258` (PC `+0x1EA`). |
 | 0x1E7E70 | `FUN_00520120` | Family switch for the chains. |
 | 0x1EA158 / 0x1EB110 | `FUN_0051c4e0` / `FUN_0051d2e0` | The hit loop, with the same family 1/16/5 cases (0x1EA4E0), **plus a family-27 case in the reach term** (0x1EA668 / 0x1EB628) that the PC lacks (9.6). |
-| 0x19F7D0 | `FUN_004e42d0` | Reach: families 2/15/38 return early; +100 for flag bit 27; +100 for the linked unit with byte 0x40; variant-0 skill 0x2010 term. |
+| 0x19F7D0 | `FUN_004e42d0` | Reach: families 2/15/38 return early; +100 for flag bit 27; +100 for the linked unit with byte 0x40; +50 × rank for Standard weapons in squares and Musou. |
 | 0x1E85B0 | `FUN_0051fdd0` | Spark origin. Its only "27" is hit type 27, not the family. |
 
 The chain families (`*count`, joints, shape) are the same on both platforms (1, 2, 13, 15/38, 39), except as follows:
@@ -699,7 +699,7 @@ On the stock exe every flail swing hits only around his hand. It is not a data o
 | C-HITEXT1 | 0x51C925 | `8B 83 98 00 00 00` (`mov eax,[ebx+0x98]`) | `FUN_0051c4e0` reach term, after the family 1/16/5 cases. Rows 81–83 (actor `[ebp+0xC]`) with the chain active (count `+0x44` = 3): type 1 → the stock backward path 0x51C959, other types → the forward path 0x51C935 (PS2 0x1EA668). Otherwise the stock types-2/3 test. |
 | C-HITEXT2 | 0x51D6B8 | `8B 9B 98 00 00 00` (`mov ebx,[ebx+0x98]`) | The same in `FUN_0051d2e0` (backward 0x51D6D3, forward 0x51D6C8; PS2 0x1EB628). EAX is preserved. |
 
-**Why the last two.** The reach term of `FUN_004e42d0` makes `sx' = (sx + extra) · scale` (extra = +100 for flag bit 27, +100 mounted, +50 × combo level on variant 0 with skill 0x2010). The PS2 and PC loops then place it:
+**Why the last two.** The reach term of `FUN_004e42d0` makes `sx' = (sx + extra) · scale` (extra = +100 for flag bit 27, +100 mounted, +50 × rank for Standard weapons in squares and Musou). The PS2 and PC loops then place it:
 - forward (`x0` kept, the far end moves);
 - or backward (`x0' = x0 − (sx' − sx)`, the far end fixed).
 

@@ -8,10 +8,9 @@ unzips and runs, with no Python of their own (installer_pipeline.md section 8.6)
                           download of EMBED_VERSION, checked against EMBED_SHA256. Downloads are kept in
                           DIR\\_downloads.
     --embed-sha256 HEX    the expected sha256 of another --python-embed (default: EMBED_SHA256 for the pinned file)
-    --tk-from DIR         a full python.org install of the SAME version, for tkinter + Tcl/Tk (the embeddable
-                          package has no Tk). Default: this interpreter's base_prefix, else `py -X.Y`.
-    --build-dir DIR       the CMake build folder with the DLL, the add-on and dw6tex.exe. Default: this
+    --build-dir DIR       the CMake build folder with the DLL and the add-on. Default: this
                           checkout's build\\, else the main worktree's.
+    --launcher FILE       DW6Launcher.exe (README.md, "Building"). Default: <build folder>\\launcher\\Release\\.
     --ffmpeg X            the ffmpeg build to bundle as bin\\ffmpeg.exe: a .zip (BtbN FFmpeg-Builds layout, with
                           bin\\ffmpeg.exe and LICENSE.txt), a URL, or an ffmpeg.exe (then give --ffmpeg-license).
                           Default: the pinned FFMPEG_URL, checked against FFMPEG_SHA256, kept in DIR\\_downloads.
@@ -21,6 +20,10 @@ unzips and runs, with no Python of their own (installer_pipeline.md section 8.6)
                           default is an LGPL build). --enable-nonfree is always refused: not redistributable.
     --no-ffmpeg           leave ffmpeg out (the PS2 voices, music and movies then need one on the player's PATH)
     --allow-dirty         build although tracked files have uncommitted changes (git archive takes HEAD)
+    --imgui DIR           the source of Dear ImGui that the launcher was built with, put into the package as launcher\\imgui\\.
+                          Default: the _deps\\imgui-src of the launcher's build folder, else the one of the DLL's.
+    --game-text DIR       unpacked game files (extracted/pc): content_scan.py then also looks for texts of the game in the
+                          package. Default: extracted\\pc of this checkout or the main worktree, if there is one.
     --no-test             skip the self-test of the zip
     --test-game DIR       also run the manager's check and plan against this game folder (read-only; the
                           folder listing is compared before and after). --test-ps2 / --test-x360 add disc images.
@@ -29,27 +32,26 @@ What goes in (everything else stays out; the tracked tree comes from `git archiv
 ignored leaks in):
 
     DW6 Overhaul\\
-      DW6 Overhaul Manager.cmd   the window (python\\pythonw.exe tools\\manager\\dw6manager.py)
+      DW6 Overhaul.exe           the launcher (GPL-2.0-or-later; its source is in launcher\\)
       dw6manager.cmd             the command line (python.exe; with no arguments: the help)
-      python\\                    the embeddable CPython + tkinter, Tcl/Tk, zlib1.dll; python3XX._pth gains "Lib"
+      python\\                    the embeddable CPython, unmodified
+      launcher\\                  the launcher's source (with Dear ImGui's) and licence, and launcher\\data, which it reads
       bin\\                       dinput8.dll, renodx-dynastywarriors6.addon32, ffmpeg.exe
       tools\\ docs\\ src\\game\\ps2maps_glyphs.inc README.md LICENSE THIRD_PARTY_NOTICES.md   (git HEAD)
-      licenses\\                  Python, Tcl, Tk, zlib licence files; ffmpeg's LGPL v3 + GPL v3 texts and
-                                 ffmpeg-SOURCE.txt (which build, its configuration, where its source is)
+      licenses\\                  Python's licence; the launcher's GPL v2 and launcher-SOURCE.txt; ffmpeg's LGPL v3 + GPL v3
+                                 texts and ffmpeg-SOURCE.txt (which build, its configuration, where its source is)
       SHA256SUMS.txt             every file of the package
 
-    dw6tex.exe goes NEXT TO the zip, not in it: a separate download on the GitHub release (not Nexus) for the "make the hi-res
-    textures on this PC" option (it goes in DW6 Overhaul\\bin\\). Few players need it, and as a small unsigned
-    console tool it drew 3 of the 4 antivirus hits on the 1.0.0 zip (distribution.md, "Antivirus"). Every binary
+    dw6tex.exe (the texture tool) is no download: the launcher has it built in, for its page HD pack. Real-ESRGAN, which that page
+    needs too, is downloaded from its makers when the player asks for it (tools/manager/mgr_hd.py). Every binary
     of ours (not ffmpeg) gets a version resource, stamped on the copy by tools/release/versioninfo.py.
 
 The self-test unpacks the zip into a folder with a space in its name and runs, with an environment cleared of
-PYTHON* variables and a PATH of only the Windows folders: the interpreter (sys.path inside the package), a Tk
-window, the import of every script build_all runs and of every manager module, every module any tool imports
+PYTHON* variables and a PATH of only the Windows folders: the interpreter (sys.path inside the package), the import of every script build_all runs and of every manager module, every module any tool imports
 (found with ast), build_all --plan, the bundled ffmpeg (runs, has the encoders the converters use, and is the one
-the manager finds), and the manager window (built, shown for a moment, closed). The manager keeps its settings
-next to itself (manager-settings.json) and its work in the game folder, so the test reads and writes nothing of the
-player's.
+the manager finds), and the launcher (every page drawn without a window, with folders of the test in place of the
+player's). The launcher keeps its settings next to itself (manager-settings.json) and the manager its work in the game
+folder, so the test reads and writes nothing of the player's.
 
 The version comes from tools/manager/version.py. Standard library only.
 """
@@ -68,6 +70,7 @@ import tarfile
 import time
 import urllib.request
 import zipfile
+import zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 TOOLS = os.path.dirname(HERE)
@@ -75,6 +78,7 @@ REPO = os.path.dirname(TOOLS)
 sys.path.insert(0, os.path.join(TOOLS, 'manager'))
 from version import VERSION  # noqa: E402
 sys.path.insert(0, os.path.join(TOOLS, 'release'))   # python -I leaves the script's folder off sys.path
+import content_scan  # noqa: E402
 import versioninfo  # noqa: E402
 
 EMBED_VERSION = '3.12.10'
@@ -89,52 +93,43 @@ EMBED_SHA256 = '4acbed6dd1c744b0376e3b1cf57ce906f9dc9e95e68824584c8099a63025a3c3
 FFMPEG_URL = ('https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-12-20-12-53/'
               'ffmpeg-n9.1-55-g7b14643730-win64-lgpl-9.1.zip')
 FFMPEG_SHA256 = '73d47bd4e22331c0512db0c772e449aec9c623d70dbc94fe8fc4981cabe5204c'   # GitHub's asset digest
-# what the converters call (tools/audio/voice_port.py + se_port.py, tools/bgm/g1l.py + ps2bgm.py, tools/ps2/convert_movies.py,
+# what the converters call (tools/audio/voice_port.py + se_port.py, tools/bgm/*.py, tools/ps2/convert_movies.py,
 # movie_match.py): checked in the build before it is bundled
 FFMPEG_NEEDS = {'encoders': ['libvorbis', 'wmv2', 'wmav2', 'rawvideo', 'pcm_s16le', 'pcm_f32le'],
                 'decoders': ['mpeg2video', 'vorbis', 'pcm_s16le', 'wmv3', 'wmapro'],
-                'filters': ['aresample', 'volume', 'scale', 'pad'],
-                'muxers': ['ogg', 'asf', 's16le', 'f32le', 'rawvideo'],
+                'filters': ['aresample', 'volume', 'scale', 'pad', 'pan', 'ebur128'],
+                'muxers': ['null', 'ogg', 'asf', 's16le', 'f32le', 'rawvideo'],
                 'configuration': ['--enable-libvorbis', '--enable-libsoxr']}
 
 PKG = 'DW6 Overhaul'
 # Lets a rebuild delete its own old folder, and nothing else. It sits NEXT TO the package folder (DIR\.dw6-release-
 # staging names it), so the folder that is zipped and shipped holds no stray file.
 STAGING_MARK = '.dw6-release-staging'
-GIT_PATHS = ['tools', 'docs', 'README.md', 'LICENSE', 'THIRD_PARTY_NOTICES.md',
+GIT_PATHS = ['tools', 'docs', 'launcher', 'README.md', 'LICENSE', 'THIRD_PARTY_NOTICES.md',
              'src/game/ps2maps_glyphs.inc']   # build_all's maps.minimap compares its output with this file
-PRIVATE = ['docs/TODO.md']     # the author's test log: not in the release zip or the public repo (distribution.md 6.4)
-# name, path in the build folder, sources (for the "older than its sources" warning), version-resource
-# description, and whether it goes in the zip's bin\ (True) or next to the zip as a separate download (False)
+# the author's test log, the draft of the notes and his checklist: not in the release zip or the public repo (distribution.md 6.4)
+PRIVATE = ['docs/TODO.md', 'docs/release_notes_draft.md', 'docs/release_checklist.md']
+# what the launcher is built with: the GPL asks for the source of the whole program
+IMGUI_FILES = ['LICENSE.txt', 'imconfig.h', 'imgui.cpp', 'imgui.h', 'imgui_draw.cpp', 'imgui_internal.h', 'imgui_tables.cpp',
+               'imgui_widgets.cpp', 'imstb_rectpack.h', 'imstb_textedit.h', 'imstb_truetype.h', 'backends/imgui_impl_win32.cpp',
+               'backends/imgui_impl_win32.h', 'backends/imgui_impl_dx11.cpp', 'backends/imgui_impl_dx11.h']
+# name in bin\, path in the build folder, sources (for the "older than its sources" warning), version-resource description
 BINARIES = [('dinput8.dll', 'x86/src/Release/dinput8.dll', ['src', 'include', 'CMakeLists.txt'],
-             'DW6 Overhaul game mod (Dynasty Warriors 6 loads it as dinput8.dll)', True),
+             'DW6 Overhaul game mod (Dynasty Warriors 6 loads it as dinput8.dll)'),
             ('renodx-dynastywarriors6.addon32', 'dist/renodx-dynastywarriors6.addon32',
-             ['src/hdr', 'include', 'tools/build_hdr_addon.ps1'], 'DW6 Overhaul HDR add-on for ReShade', True),
-            ('dw6tex.exe', 'x86/Release/dw6tex.exe', ['tools/upscale/dw6tex.cpp'],
-             'DW6 Overhaul texture tool (DXT decode and encode for the texture-upscale pipeline)', False)]
+             ['src/hdr', 'include', 'tools/build_hdr_addon.ps1'], 'DW6 Overhaul HDR add-on for ReShade')]
 BIN_COMMENTS = {'renodx-dynastywarriors6.addon32': 'Built on RenoDX (MIT License, Carlos Lopez Jr.)'}
 STALE_SLACK = 15 * 60        # a binary built just before the commit of its sources is not stale
-TK_DLLS = ['_tkinter.pyd', 'tcl86t.dll', 'tk86t.dll', 'zlib1.dll']      # zlib1.dll: tcl86t.dll imports it
-TCL_DIRS = ['tcl8.6', 'tk8.6', 'tcl8']        # not tix8.4.3, dde1.4, reg1.3, nmake, *.lib, *.sh
-TCL_SKIP = {('tk8.6', 'demos')}
-CMD_GUI = '''@echo off
-rem Opens the DW6 Overhaul manager window, on the Python bundled in python\\ (nothing to install).
-start "" "%~dp0python\\pythonw.exe" "%~dp0tools\\manager\\dw6manager.py" %*
-'''
+LAUNCHER = 'DW6 Overhaul.exe'
 CMD_CLI = '''@echo off
 rem The DW6 Overhaul manager on the command line: check, plan, install, uninstall, status.
 rem   dw6manager check --game "C:\\Games\\Dynasty Warriors 6"
-rem With no arguments it prints the help. "dw6manager window" opens the window with this console attached,
-rem which shows any error the window would otherwise hide.
+rem With no arguments it prints the help. The window for all this is "DW6 Overhaul.exe".
 if "%~1"=="" (
   "%~dp0python\\python.exe" "%~dp0tools\\manager\\dw6manager.py" --help
   echo.
   pause
   exit /b 0
-)
-if /i "%~1"=="window" (
-  "%~dp0python\\python.exe" "%~dp0tools\\manager\\dw6manager.py"
-  exit /b
 )
 "%~dp0python\\python.exe" "%~dp0tools\\manager\\dw6manager.py" %*
 '''
@@ -211,28 +206,6 @@ def get_embed(a, cache):
     return path
 
 
-def find_tk_python(a, version):
-    if a.tk_from:
-        cands = [a.tk_from]
-    else:
-        cands = [sys.base_prefix]
-        r = subprocess.run(['py', '-%s' % '.'.join(version.split('.')[:2]), '-I', '-c',
-                            'import sys; print(sys.base_prefix)'], capture_output=True, text=True)
-        if r.returncode == 0:
-            cands.append(r.stdout.strip())
-    for d in cands:
-        exe = os.path.join(d, 'python.exe')
-        if not os.path.isfile(exe):
-            continue
-        v, bits, full = py_info(exe)
-        if v == version and bits == 64:
-            return d, full
-        if a.tk_from:
-            die('--tk-from %s is Python %s (%d-bit); the embeddable package is %s (64-bit). tkinter must '
-                'come from the same version.' % (d, v, bits, version))
-    die('no full 64-bit Python %s found for tkinter; install it from python.org or give --tk-from' % version)
-
-
 def find_build_dir(a):
     if a.build_dir:
         return os.path.abspath(a.build_dir)
@@ -244,6 +217,32 @@ def find_build_dir(a):
             return d
     die('no build folder with %s (looked in %s); build the DLL first (README.md, "Building")'
         % (BINARIES[0][1], ', '.join(cands)))
+
+
+def find_launcher(a, build_dir):
+    p = os.path.abspath(a.launcher or os.path.join(build_dir, 'launcher', 'Release', 'DW6Launcher.exe'))
+    if not os.path.isfile(p):
+        die('no launcher at %s; build it first (README.md, "Building") or give --launcher' % p)
+    return p
+
+
+def main_worktree():
+    return os.path.dirname(os.path.normpath(git('rev-parse', '--path-format=absolute', '--git-common-dir')))
+
+
+def find_imgui(a, build_dir, launcher):
+    """the source folder of Dear ImGui, of the version that launcher/CMakeLists.txt names"""
+    tag = re.search(r'GIT_TAG v(\S+)', open(os.path.join(REPO, 'launcher', 'CMakeLists.txt'), encoding='utf-8').read())[1]
+    cands = [os.path.abspath(a.imgui)] if a.imgui else [
+        os.path.join(os.path.dirname(os.path.dirname(launcher)), '_deps', 'imgui-src'),
+        os.path.join(build_dir, 'x86', '_deps', 'imgui-src'), os.path.join(main_worktree(), 'build', 'x86', '_deps', 'imgui-src')]
+    for d in cands:
+        if all(os.path.isfile(os.path.join(d, f)) for f in IMGUI_FILES):
+            have = re.search(r'#define IMGUI_VERSION\s+"([^"]+)"', open(os.path.join(d, 'imgui.h'), encoding='utf-8').read())[1]
+            if have == tag:
+                return d
+            die('%s is Dear ImGui %s, the launcher takes %s' % (d, have, tag))
+    die('no source of Dear ImGui %s (looked in %s); give it with --imgui' % (tag, ', '.join(cands)))
 
 
 # ------------------------------------------------------------------------------------------------ assembly
@@ -276,17 +275,9 @@ def copy_git_tree(dst):
     return n
 
 
-def copy_tree(src, dst, skip_dirs=()):
-    for root, dirs, files in os.walk(src):
-        rel = os.path.relpath(root, src)
-        dirs[:] = [d for d in dirs if d != '__pycache__' and os.path.normpath(os.path.join(rel, d)) not in skip_dirs]
-        os.makedirs(os.path.join(dst, rel), exist_ok=True)
-        for f in files:
-            if not f.endswith(('.pyc', '.pyo')):
-                shutil.copy2(os.path.join(root, f), os.path.join(dst, rel, f))
-
-
-def build_python(pkg, embed, tk_dir):
+def build_python(pkg, embed):
+    """The embeddable package as it is. sys.path is exactly what its ._pth lists (isolated: no PYTHON* variables, no
+    registry, no user site-packages); "import site" stays commented out: it would add the player's own site-packages."""
     py = os.path.join(pkg, 'python')
     with zipfile.ZipFile(embed) as z:
         for n in z.namelist():
@@ -296,45 +287,35 @@ def build_python(pkg, embed, tk_dir):
     pth = [f for f in os.listdir(py) if f.endswith('._pth')]
     if len(pth) != 1:
         die('expected one ._pth file in the embeddable package, found %s' % pth)
-    for f in TK_DLLS:
-        s = os.path.join(tk_dir, 'DLLs', f)
-        if not os.path.isfile(s):
-            die('%s has no DLLs\\%s' % (tk_dir, f))
-        shutil.copy2(s, os.path.join(py, f))
-    copy_tree(os.path.join(tk_dir, 'Lib', 'tkinter'), os.path.join(py, 'Lib', 'tkinter'), skip_dirs={'test'})
-    for d in TCL_DIRS:
-        s = os.path.join(tk_dir, 'tcl', d)
-        if not os.path.isdir(s):
-            die('%s has no tcl\\%s' % (tk_dir, d))
-        copy_tree(s, os.path.join(py, 'tcl', d), skip_dirs={os.path.normpath(b) for a_, b in TCL_SKIP if a_ == d})
-    # sys.path is exactly what the ._pth lists (isolated: no PYTHON* variables, no registry, no user site-packages).
-    # "Lib" adds tkinter. "import site" stays commented out: it would add the player's own site-packages.
-    p = os.path.join(py, pth[0])
-    lines = open(p, encoding='utf-8').read().splitlines()
-    if 'Lib' not in lines:
-        lines.insert(lines.index('.') + 1 if '.' in lines else len(lines), 'Lib')
-    if any(x.strip() == 'import site' for x in lines):
+    if any(x.strip() == 'import site' for x in open(os.path.join(py, pth[0]), encoding='utf-8')):
         die('%s enables site; the release keeps it off' % pth[0])
-    with open(p, 'w', encoding='utf-8', newline='\r\n') as f:
-        f.write('\n'.join(lines) + '\n')
-    return py, pth[0]
+    return py
 
 
-def write_licenses(pkg, py, tk_dir):
+def write_licenses(pkg, py):
     d = os.path.join(pkg, 'licenses')
     os.makedirs(d)
-    lic = os.path.join(py, 'LICENSE.txt')
-    shutil.copy2(lic, os.path.join(d, 'Python-LICENSE.txt'))
-    # The Tcl terms, verbatim, from the Python licence file (the Tcl library folder has no licence file of its own)
-    lines = open(lic, encoding='utf-8').read().split('\n')
-    starts = [i for i, x in enumerate(lines) if x.startswith('This software is copyrighted by the Regents')]
-    if not starts:
-        die('no Tcl licence in %s' % lic)
-    end = next(i for i in range(starts[0], len(lines)) if lines[i].startswith('terms specified in this license'))
-    with open(os.path.join(d, 'Tcl-license.terms'), 'w', encoding='utf-8', newline='\n') as f:
-        f.write('\n'.join(lines[starts[0]:end + 1]) + '\n')
-    shutil.copy2(os.path.join(tk_dir, 'tcl', 'tk8.6', 'license.terms'), os.path.join(d, 'Tk-license.terms'))
-    shutil.copy2(os.path.join(HERE, 'licenses', 'zlib-LICENSE.txt'), os.path.join(d, 'zlib-LICENSE.txt'))
+    shutil.copy2(os.path.join(py, 'LICENSE.txt'), os.path.join(d, 'Python-LICENSE.txt'))
+    shutil.copy2(os.path.join(pkg, 'launcher', 'LICENSE'), os.path.join(d, 'launcher-GPL-2.0.txt'))
+    cmake = open(os.path.join(pkg, 'launcher', 'CMakeLists.txt'), encoding='utf-8').read()
+    imgui = re.search(r'GIT_REPOSITORY (\S+?)(?:\.git)?\s+GIT_TAG (\S+)', cmake)
+    if not imgui:
+        die('launcher/CMakeLists.txt does not name the version of Dear ImGui')
+    text = ['%s, the launcher' % LAUNCHER,
+            '',
+            'Licence: the GNU General Public License, version 2 or later (launcher-GPL-2.0.txt). It is a program of its own: it',
+            'starts the converters in tools\\ and the game as separate programs. Everything else of ours is under the MIT licence.',
+            'Origin and changes: launcher\\README.md.',
+            '',
+            'Corresponding source:',
+            '  The folder launcher\\ of this download is the complete source of this file, with the scripts to build it',
+            '  (launcher\\README.md). It is also at https://github.com/bses2018/DW6-Overhaul, release %s.' % VERSION,
+            '  It takes the font tools\\fonts\\VarelaRound-Regular.ttf, also in this download.',
+            '  Dear ImGui (MIT, THIRD_PARTY_NOTICES.md), the files it is built with: launcher\\imgui\\, unchanged from %s/tree/%s' % imgui.groups(),
+            '  This copy has a version resource written by tools\\release\\versioninfo.py; nothing else was changed after building.',
+            '']
+    with open(os.path.join(d, 'launcher-SOURCE.txt'), 'w', encoding='utf-8', newline='\r\n') as f:
+        f.write('\n'.join(text))
 
 
 def ffmpeg_info(exe):
@@ -456,6 +437,7 @@ def bundle_ffmpeg(pkg, exe, lic, desc, allow_gpl):
              '  PS2 voices: resample the decoded PS2 clips (soxr) and encode them to Ogg Vorbis (libvorbis).',
              '  Japanese battle shouts: resample the decoded clips of the Japanese PS2 disc (soxr).',
              '  PS2 battle music: encode the three decoded PS2 themes to Ogg Vorbis (libvorbis).',
+             '  Warriors Orochi 3 music: measure the loudness, fold 5.1 down to stereo and encode it to Ogg Vorbis (libvorbis).',
              '  PS2 movies: decode the PS2 MPEG-2 video and encode it to WMV2 + WMA2 for the PC movie player.',
              '',
              'configuration: %s' % info['configuration'], '']
@@ -466,17 +448,19 @@ def bundle_ffmpeg(pkg, exe, lic, desc, allow_gpl):
             'download_sha256': desc['sha256'], 'url': desc.get('url'), 'commit': commit}
 
 
-def copy_binaries(pkg, build_dir, out_dir):
-    """Copies the binaries into bin\\ (or next to the zip) and stamps the copies' version resource. Returns
+def copy_binaries(pkg, build_dir, launcher):
+    """Copies the binaries into bin\\ (the launcher to the top) and stamps the copies' version resource. Returns
     (name, destination, bytes, sha256, built, stale) per binary, of the stamped copy."""
     d = os.path.join(pkg, 'bin')
     os.makedirs(d)
     out = []
-    for name, rel, sources, desc, in_zip in BINARIES:
-        s = os.path.join(build_dir, *rel.split('/'))
+    rows = [(name, os.path.join(build_dir, *rel.split('/')), sources, desc, d)
+            for name, rel, sources, desc in BINARIES]
+    rows.append((LAUNCHER, launcher, ['launcher'], 'DW6 Overhaul launcher', pkg))
+    for name, s, sources, desc, folder in rows:
         if not os.path.isfile(s):
-            die('missing %s (build it: README.md, "Building"; dw6tex.exe is the CMake target dw6tex)' % s)
-        dst = os.path.join(d if in_zip else out_dir, name)
+            die('missing %s (build it: README.md, "Building")' % s)
+        dst = os.path.join(folder, name)
         shutil.copy2(s, dst)
         try:
             versioninfo.stamp(dst, desc, VERSION, BIN_COMMENTS.get(name))
@@ -664,8 +648,6 @@ def run_test(zpath, out_dir, a):
     if outside:
         fails.append('sys.path outside the package: %s' % outside)
         log('  [FAIL] sys.path outside the package: %s' % outside)
-    run('tkinter window', [py, '-c', 'import tkinter; r = tkinter.Tk(); r.update(); print("Tk", r.tk.eval('
-        '"info patchlevel"), r.tk.eval("info library")); r.destroy()'])
     run('dw6manager --version', [py, os.path.join(root, 'tools', 'manager', 'dw6manager.py'), '--version'], timeout=60)
     if os.path.exists(os.path.join(root, STAGING_MARK)):
         fails.append('%s in the package' % STAGING_MARK)
@@ -735,10 +717,28 @@ def run_test(zpath, out_dir, a):
     run('build_all --plan (default components, no inputs)',
         [py, os.path.join(root, 'tools', 'build_all.py'), '--plan', '--work', os.path.join(scratch, 'work')],
         show='quiet')
-    gui = ('import sys; sys.path.insert(0, sys.argv[1]); import mgr_gui as G; root = G.tk.Tk(); '
-           'G.App(root); root.update(); root.after(1500, root.destroy); root.mainloop(); print("window built and closed")')
-    run('manager window (App on Tk, closed after 1.5 s)', [py, '-c', gui, os.path.join(root, 'tools', 'manager')],
-        timeout=120)
+    # every page of the launcher, drawn without a window: it finds its data, the packaged Python and the manager
+    shots = os.path.join(scratch, 'pictures')
+    folders = [os.path.join(scratch, x) for x in ('game', 'data', 'saves', 'backups')]
+    for d in folders:
+        os.makedirs(d)
+    # a stand-in for the game with the overhaul in it: the launcher is past its first start then
+    shutil.copy2(os.path.join(root, 'bin', 'dinput8.dll'), folders[0])
+    open(os.path.join(folders[0], 'DW6_WIN.exe'), 'wb').close()
+    cmd = [os.path.join(root, LAUNCHER), '--screenshot', shots, '--size', '1280x720']
+    for flag, d in zip(('--game', '--data', '--saves', '--backups'), folders):
+        cmd += [flag, d]
+    run('launcher: every page without a window', cmd, timeout=180, show='quiet')
+    with open(os.path.join(root, 'README.md'), 'rb') as f:
+        crc = '%08x' % zlib.crc32(f.read(100))
+    if run('launcher: its texture tool', [os.path.join(root, LAUNCHER), '--texture-tool', 'crc', 'README.md', '0', '100']).stdout.strip() != crc:
+        fails.append('texture tool')
+    seen = os.listdir(shots) if os.path.isdir(shots) else []
+    if len(seen) < 16:  # play, games, six tabs of content, HD pack, three of saves, three of help, install
+        fails.append('launcher pages')
+        log('  [FAIL] the launcher drew %d pages' % len(seen))
+    else:
+        log('      %d pages in %s' % (len(seen), shots))
 
     if a.test_game:
         log('manager check / plan against %s (read-only)' % a.test_game)
@@ -769,7 +769,7 @@ def run_test(zpath, out_dir, a):
     return fails
 
 
-GAME_WRITES = {'dw6overhaul.log'}      # the DLL's log, written while the game runs
+GAME_WRITES = {'dw6overhaul.log', 'dw6overhaul_music.ini'}  # the DLL's log and choices of music, written while the game runs
 
 
 def listing(d):
@@ -789,7 +789,7 @@ def main(argv=None):
     ap.add_argument('--out', required=True)
     ap.add_argument('--python-embed')
     ap.add_argument('--embed-sha256')
-    ap.add_argument('--tk-from')
+    ap.add_argument('--launcher')
     ap.add_argument('--build-dir')
     ap.add_argument('--ffmpeg')
     ap.add_argument('--ffmpeg-sha256')
@@ -797,6 +797,8 @@ def main(argv=None):
     ap.add_argument('--allow-gpl', action='store_true')
     ap.add_argument('--no-ffmpeg', action='store_true')
     ap.add_argument('--allow-dirty', action='store_true')
+    ap.add_argument('--imgui')
+    ap.add_argument('--game-text')
     ap.add_argument('--no-test', action='store_true')
     ap.add_argument('--test-game')
     ap.add_argument('--test-ps2')
@@ -816,15 +818,24 @@ def main(argv=None):
         log('WARNING: ' + msg)
     log('DW6 Overhaul %s from %s' % (VERSION, head[:10]))
 
+    for script, args in (('tools/release/check_settings.py', []), ('launcher/make_settings.py', ['--check'])):
+        r = subprocess.run([sys.executable, '-I', os.path.join(REPO, *script.split('/'))] + args, capture_output=True, text=True,
+                           encoding='utf-8', errors='replace')
+        if r.returncode:
+            die('%s:\n%s' % (script, (r.stdout + r.stderr).strip()))
+    log('settings: features.md and the launcher agree with the code')
+
     embed = get_embed(a, os.path.join(out, '_downloads'))
     ff = None if a.no_ffmpeg else get_ffmpeg(a, os.path.join(out, '_downloads'))
     build_dir = find_build_dir(a)
+    launcher = find_launcher(a, build_dir)
+    imgui = find_imgui(a, build_dir, launcher)
+    texts = a.game_text or next((p for p in (os.path.join(d, 'extracted', 'pc') for d in (REPO, main_worktree())) if os.path.isdir(p)), None)
 
     pkg = os.path.join(out, PKG)
     fresh_dir(pkg)
     n = copy_git_tree(pkg)
     log('git HEAD: %d files (%s)' % (n, ', '.join(GIT_PATHS)))
-    # the embeddable package's version decides which full install tkinter may come from
     tmp_py = os.path.join(out, '_embed_probe')
     if os.path.exists(tmp_py):
         shutil.rmtree(tmp_py)
@@ -834,17 +845,18 @@ def main(argv=None):
     shutil.rmtree(tmp_py)
     if ebits != 64:
         die('the embeddable package is %d-bit; the release ships the 64-bit one' % ebits)
-    tk_dir, tfull = find_tk_python(a, ev)
-    if tfull != efull:
-        log('WARNING: same version, other build: embeddable "%s", full "%s"' % (efull, tfull))
-    log('Python %s (%s); tkinter from %s' % (ev, efull.split('[')[0].strip(), tk_dir))
-    py, pth = build_python(pkg, embed, tk_dir)
-    log('python\\: %s gains "Lib"; tkinter, Tcl/Tk (%s), %s' % (pth, ', '.join(TCL_DIRS), ', '.join(TK_DLLS)))
-    write_licenses(pkg, py, tk_dir)
+    py = build_python(pkg, embed)
+    log('Python %s (%s), unmodified' % (ev, efull.split('[')[0].strip()))
+    write_licenses(pkg, py)
+    for f in IMGUI_FILES:
+        dst = os.path.join(pkg, 'launcher', 'imgui', *f.split('/'))
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        shutil.copyfile(os.path.join(imgui, *f.split('/')), dst)
+    log('launcher\\imgui: %d files of Dear ImGui from %s' % (len(IMGUI_FILES), imgui))
 
-    bins = copy_binaries(pkg, build_dir, out)
+    bins = copy_binaries(pkg, build_dir, launcher)
     for name, dst, size, h, built, stale in bins:
-        where = 'bin\\' if os.path.dirname(dst) == os.path.join(pkg, 'bin') else '(separate) '
+        where = {os.path.join(pkg, 'bin'): 'bin\\', pkg: ''}[os.path.dirname(dst)]
         log('%s%-32s %9d  %s  built %s, version resource %s%s'
             % (where, name, size, h[:16], built, VERSION,
                '  WARNING: older than the last commit of its sources' if stale else ''))
@@ -855,9 +867,15 @@ def main(argv=None):
             % ('ffmpeg.exe', ffrec['bytes'], ffrec['sha256'][:16], ffrec['version'], ffrec['licence']))
     else:
         log('ffmpeg: not bundled (--no-ffmpeg)')
-    for name, body in (('DW6 Overhaul Manager.cmd', CMD_GUI), ('dw6manager.cmd', CMD_CLI)):
-        with open(os.path.join(pkg, name), 'w', encoding='ascii', newline='\r\n') as f:
-            f.write(body)
+    with open(os.path.join(pkg, 'dw6manager.cmd'), 'w', encoding='ascii', newline='\r\n') as f:
+        f.write(CMD_CLI)
+    errors, notes = content_scan.scan(pkg, [texts] if texts else [])
+    if errors:
+        die('the package holds what must not be in it:\n  ' + '\n  '.join(errors[:40]))
+    log('content scan: no file of a game, no private file, no e-mail address%s' % (
+        ', no text of the game' if texts else '; WITHOUT the check for texts of the game (--game-text)'))
+    for x in notes:
+        log('  note: ' + x)
     errors, notes = privacy_scan(pkg)
     if errors:
         die('the package names this machine\'s user or folders:\n  ' + '\n  '.join(errors[:40]))

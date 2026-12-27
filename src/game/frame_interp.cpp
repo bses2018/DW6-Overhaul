@@ -169,7 +169,7 @@ void Pal16To12(const float* m, float* p) {
 template <typename T> T Rd(uintptr_t a) { return *reinterpret_cast<const T*>(a); }
 
 struct ModelRef {
-  uintptr_t obj, nodes;
+  uintptr_t obj, data, nodes;
   uint32_t count;
   uintptr_t palette;
   uint32_t pal_count;
@@ -188,7 +188,7 @@ bool ReadCmo(uintptr_t cmo, ModelRef& r) {
   if (!entry || !Rd<uintptr_t>(entry)) return false;
   const int16_t n = Rd<int16_t>(Rd<uintptr_t>(entry) + 4);
   if (n <= 0 || n > 512) return false;
-  r = {cmo, nodes, static_cast<uint32_t>(n), Rd<uintptr_t>(cmo + 0x28), Rd<uint32_t>(entry + 0x10)};
+  r = {cmo, data, nodes, static_cast<uint32_t>(n), Rd<uintptr_t>(cmo + 0x28), Rd<uint32_t>(entry + 0x10)};
   if (r.pal_count < 2 || r.pal_count > 255) r.palette = 0;
   return true;
 }
@@ -224,7 +224,7 @@ struct MatArray {
   bool has_prev = false;
 };
 
-struct ModelSnap { uint32_t seen = 0; MatArray nodes, palette; };
+struct ModelSnap { uint32_t seen = 0; uintptr_t data = 0; MatArray nodes, palette; };
 struct CrowdKey {
   uintptr_t soldier;
   uint32_t viewport;
@@ -338,7 +338,9 @@ void Capture(int owed) {
   EnumerateModels(refs);
   for (const auto& r : refs) {
     ModelSnap& s = g.models[r.obj];
-    const bool continuous = s.seen + 1 == g.tick;
+    // Another body on the same object (extra_outfits.cpp, the transformation): the two are never blended.
+    const bool continuous = s.seen + 1 == g.tick && s.data == r.data;
+    s.data = r.data;
     CaptureArray(s.nodes, r.nodes, r.count, 16, continuous);
     if (r.palette) CaptureArray(s.palette, r.palette, r.pal_count, 12, continuous);
     else s.palette = MatArray{};

@@ -84,7 +84,7 @@ The PS2 audio at a shared id is the same take as the PC clip: the RMS ratio is 0
 
 | PS2 id | PC id |
 |---|---|
-| below 3677 | the same id (same line; 64 PC clips in this range are other takes, and the PC clip is kept) |
+| below 3677 | the same id (same line; the PC clip is kept, but for the lines recorded again: §5.7) |
 | 3677–4600 (all of the LNKV tail) | **PS2 id + 340**, giving 4017–4940 |
 | — | 4016 is the reserved silent clip |
 
@@ -100,7 +100,7 @@ Output:
 - `extracted/port/audio/voice_map.tsv`, which maps PS2 id → PC id with size and length.
 
 How the bank is built:
-- The original 4016 clips are copied byte for byte and keep their offsets (checked).
+- The original 4016 clips are copied byte for byte and keep their offsets (checked), except that 74 ids point at PS2 clips appended at the end (§5.7).
 - Id 4016 is the silent clip.
 - Then come 924 converted PS2 clips (3677–4600, 7,615 s in total):
   - decoded from PS-ADPCM;
@@ -180,6 +180,31 @@ The rule below is implemented, with one addition: a tag whose text matches the P
 2. **With the patch and `mods\sound\voice\*` installed.** Run Cao Pi at Xia Pi (`merge_03` rebuilt with `port`). The opening line should play the PS2 voice (PS2 3681 → PC 4021).
    - Regression check: Xiahou Dun's stock lines and an attack shout, which use the unchanged ids 0–4015.
    - Check that no stock line went silent. That would happen if a missed site kept a 0xFB0 sentinel; with silent clip 4016 in place this cannot play wrong audio.
+
+### 5.7 Lines recorded again (2026-12-26; built, not heard in game)
+
+The PS2 release recorded some lines and shouts of three officers again. Two of them changed weapon for it.
+
+**How they were found.** Every PC clip 0-4015 was decoded and compared with its US PS2 clip (`jp_ps2_lnkv`; 20 ms loudness
+envelopes, best lag). 3,929 are the same recording (r 0.99 or more). These are not (r 0.76 or less):
+
+| Officer | PC ids | Words |
+|---|---|---|
+| Ma Chao | 903, 905, 927, 2201, 2215, 2217, 2219, 2873, 2876 | other words; the PC lines that speak of his spear are among them |
+| Taishi Ci | 2791 | other words |
+| Yue Ying | 1200-1229, 2383-2403, 2964-2970 (all her general lines), 3757, 3758 (victory, defeat), 3379, 3390, 3547, 3563 (scenario lines) | the same words, another recording |
+
+- `common/message_e.bin` holds the words. It differs from the PS2's (`0010.bin`) in the ten lines of the first two rows and in
+  nothing else, so `voice_port.py text` takes exactly those and stops at any other difference.
+- Left alone, as they belong to nobody of the six: 501, 2558, 2564, 2619, 3811 and the narration pages 3828, 3829, 3852, 3860,
+  3866, 3872 (r between -0.38 and 0.97, the same words where a text exists).
+- Shouts (`se_port.py prove`): pair 43 slot 8 (Ma Chao, on both discs) and the 15 slots of pair 53 (Yue Ying, American disc).
+  `se_port.py english` puts them into `sound/se/`. The bank is 122,240 bytes smaller than the stock one, so the
+  loose-file loader serves it in place.
+- The lines name no weapon, so they are right with any weapon and need no switch in the DLL.
+- **Japanese.** Ma Chao's lines (`JP_PS2_OTHER_TAKE`), 2791 and his shout come from the Japanese PS2 disc when it is there; with
+  the Japanese PC release alone the old ones stay. Yue Ying has one Japanese recording in both releases.
+- Installer: step `voice.again`, part of the component "PS2 voices".
 
 ## 6. Confidence
 
@@ -615,12 +640,12 @@ never reads it. Method:
 |---|---|---|
 | **Identical take** | 4,000 of 4,016: 3,663 battle lines, 134 per-officer lines, 203 narration pages | envelope r ≥ 0.9915 (median 0.998) at lag 0; margin over LNKV ±1 at least 0.12; duration within 0.003 s |
 | **Same recording, edited on the PS2** (Japanese PS2 clip used) | 2791, 2890, 2892, 2893, 3223, 3645, 3731, 3989 | 1 s envelope chunks of the PS2 clip are found in the PC clip at r 0.96-1.00, at one or two constant offsets, or (3989) with a slow drift (below) |
-| **Another take, words not proven** (English clip) | 903, 905, 927, 2201, 2215, 2219, 2873, 2876 | no chunk matches at a constant offset (scattered r 0.6-0.9) |
+| **Another take** (used with the PS2 content, else the English clip: §5.7) | 903, 905, 927, 2201, 2215, 2219, 2873, 2876 | no chunk matches at a constant offset (scattered r 0.6-0.9) |
 
 The edited recordings:
 - **2890, 2892, 2893.** The PC clip has 1.28 s, 2.42 s and 3.08 s more at the start. The PS2 clip is the rest, unchanged.
 - **3223.** The PC clip is 10.52 s and the PS2 clip is its last 3.40 s. Only the PS2 clip fits the line: 「我が方から打って出る！　門を開けよ！」,
-  17 characters (0.20 s per character, against the median 0.22), English "We shall move to the attack! Open the gate!" (2.70 s).
+  17 characters (0.20 s per character, against the median 0.22), English "We shall move to the attack…" (2.70 s).
   The PC clip reads at 0.62 s per character.
 - **3645.** The PS2 clip has the first 4 s of the PC recording, then cuts 3.94 s, then has the rest.
 - **3731.** The PS2 clip drops the PC clip's last 1.16 s: a short low-level sound, then silence.
@@ -636,8 +661,8 @@ for those ids only the Japanese clips differ between the releases.
 **The 8 English ids (`voice_port.JP_PS2_OTHER_TAKE`).**
 - The US disc re-recorded these ids too: its English clips against the English PC clips give r −0.24 to 0.51, with
   durations 0.81-1.14x. So the slot is the same, deliberately redone for the PS2 release.
-- None is tagged in any PC or PS2 scenario, so no text can prove the words. By the rule "Japanese only where proven",
-  the bank keeps the English clip.
+- They are Ma Chao's general lines, whose words the PS2 release changed (§5.7). Since 2026-12-26 a bank with the PS2 content
+  takes the disc's clips. A bank without it (`--pc-only`) keeps the English clip, which has the words on the screen.
 - Durations, JP PS2 / JP PC:
   - 903: 4.95 / 4.88 s;
   - 905: 5.21 / 6.05;
@@ -647,7 +672,7 @@ for those ids only the Japanese clips differ between the releases.
   - 2219: 5.35 / 5.51;
   - 2873: 2.97 / 3.29;
   - 2876: 4.37 / 6.33.
-- To use the Japanese PS2 takes instead, empty `JP_PS2_OTHER_TAKE` and rebuild. Listening trios are below.
+- Listening trios are below.
 
 **No match elsewhere.** For the 16 outliers, every LNKV entry within 30% of the duration was searched (envelope, lag
 up to ±0.5 s). Only 3989 matched another entry: LNKV 4454 at r 0.998, the page-129 reading, which is the JP PC clip.
@@ -777,7 +802,7 @@ These banks are for players without the Japanese PC release. With both releases,
 
 The shouts, grunts and soldier voices are not in the voice bank. They are in the sound-effect bank, LINKDATA_UK
 entries 1 and 2 (`sound/se/seidx.bin`, `se.bin`). `tools/audio/se_port.py` builds a Japanese copy of it, and the DLL
-serves that copy when Audio > Voices is Japanese. There is no separate option. Everything below comes from the data,
+serves that copy when Gameplay > Voices is Japanese. There is no separate option. Everything below comes from the data,
 the exe code and offline tests. The author played a battle with the PS2 bank (`--repeat-cues`): it works.
 
 ### Format
@@ -797,7 +822,7 @@ the exe code and offline tests. The author played a battle with the PS2 bank (`-
 | 13-53 | the 41 officers, in the order of the character ids | 15 each |
 | 54-59 | six generic officer voices | 15 each |
 | 60-64 | five soldier voices | 10 each (slots 0-7, 17, 18 of 19) |
-| 65, 66 | a sixth soldier voice in two versions; on no PS2 disc. The game never loads pairs 64-66; 66 is Meng Huo's when he is installed (character_import.md, stage D) | 10 each |
+| 65, 66 | a sixth soldier voice in two versions; on no PS2 disc. The game never loads pairs 64-66; with the added officers their numbers are Meng Huo's (66) and Orochi's (65) (character_import.md, stage D and section 13) | 10 each |
 
 Pairs 13-64 hold 755 clips, all 48,000 Hz.
 

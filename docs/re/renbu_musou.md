@@ -13,7 +13,7 @@ Player actors live at `([0x75C4BC] or [0x75C4D0]) + 8 -> + 0xE30 + i*0x2F0` (i =
 | Offset | Type | Meaning | Evidence |
 |---|---|---|---|
 | +0x34 | ptr | model/instance (0 = not spawned); `+0x30` of it is the effect attach target | all effect predicates test it |
-| +0xD8 | float | Musou attack timer (> 0 forces Renbu level 3) | `FUN_004e1930`, `FUN_004e18a0` [med] |
+| +0xD8 | float | Timer of the Renbu **item** (case 8 of `FUN_004eb630`, base 1,800 frames; > 0 forces Renbu level 3). Corrected 2026-12-24: not a Musou timer | `FUN_004e1930`, `FUN_004e18a0` [med] |
 | +0xE0 | float | **Tome special attack timer** (> 0 while active) | set at 0x4F6F3A by `FUN_004f6cc0` [high] |
 | +0xE4 | float | special attack duration (copy of the start value) | 0x4F6F32 [high] |
 | +0x38 | s16 | character-record index (< 150; record at `[0x75C430]+0x32200+i*0x2C`) | `FUN_004e18a0`, unit loops [high] |
@@ -115,7 +115,51 @@ The first build recoloured the Musou glow (effect 0xA0) red. The user: "a generi
   - when the timer ends, `RageType` gives the stock type again and the game's update closes the slot. A stock rage level on the player (a scenario that enrages slot 0/1) is closed during the Tome and reopens at the next motion change (0x57493D).
 - **Visual only:** `+0xFC` is never written, so the attack/defence/damage scaling of §3.1 does not apply. The effect pool counts (`efffix.bin` +0x200): 169 = 20, 170 = 10, 171 = 5 instances, shared with enraged officers.
 - **Signatures:** the three call sites, the `FUN_00576d80` and `FUN_00574310` prologues, and the init table entries of types 11 and 12 (`C7 44 24 38 <0x579750>`, `C7 44 24 3C <0x5797B0>`). Log line: `tome aura: hooked`.
-- **Settings:** `tome_aura` 0 off, 1 level 3 (Lu Bu at Hu Lao Gate), 2 level 2 (Xiahou Yuan at Tong Gate / Mt Ding Jun). Native overlay and ReShade page: Image Quality, "Enraged aura during Tome attacks".
+- **Settings:** `tome_aura` 0 off, 1 level 3 (Lu Bu at Hu Lao Gate), 2 level 2 (Xiahou Yuan at Tong Gate / Mt Ding Jun). Native overlay and ReShade page: Gameplay, "Tome aura".
+
+### 3.3 The evolved outfit's lightning (`evolved_aura` 1)
+
+`src/game/evolved_aura.cpp`, offline test `tests/evolved_aura_test.cpp`. A player who wears outfit 8 (Strikeforce, evolved; `more_outfits.md` §16) has a coloured aura for the whole battle. The setting is 0 off, 1 lightning (this section, default), 2 energy flames (3.4), 3 both. The author has played with the lightning and likes it.
+
+- **What is used.** Slot type 12 with effect 171, as for rage level 3. `RageType` and `PlayerFrame` ask `EvolvedAuraWanted(actor)` first. It is true if the setting is on, the actor is one of the two player units of the battle, his loaded outfit is 8, he has a model, and his health `+0x104` is 1 or more. `+0xFC` and all other fields of the actor are only read.
+- **Each instance has its own colours** [high, run offline]. The instance pointer is `[[0x75C594]+0x500+4*id]+4*index`; the slot keeps `index << 16 | id` at +0xC. The way to the colours:
+  - instance+0x14 → object; object+0x88 → list of particle effects; effect+0x70 → a private copy of the definition;
+  - definition+0x10 = number of sprites, +0x20 = relative table of sprites; sprite+0x14 = relative offset of the header;
+  - header+0x18 = blend, +0x1C = texture, +0x20 = colour (ARGB dword).
+  - A spawn (`FUN_0058D790`) sets the RGBA multipliers of the emitters again (emitter+0x24, with the stage's tint), but not these colours. Particle colour = colour × multiplier.
+- **Blend modes** [high]: the table at 0x6E62C0 is copied to renderer+0xD0. 0 = alpha, 1 = additive (source alpha), 2 = additive (one), 3 = subtractive (source alpha), 4 = subtractive (one). That the header's number is the index into this table is [likely]. Effect 171 has one subtractive sprite (`80FFD2`, takes away green and blue) and three additive ones (`FF4040`).
+- **Recolour.** The init entry of type 12 (0x5743E6) goes to `Init`, the only spawner of effect 171 that was found (`push 0xAB` at 0x577DB6 is a sound number, [likely]). After the game's init:
+  - for the evolved player, the additive sprites get the colour of the file. The subtractive sprite gets the complement, so white takes nothing away. `strength` scales the opacity;
+  - for all others, an instance that was painted before gets its stock colours back first. `EvolvedAuraFrame` also does this as soon as a painted instance is free.
+- **Why this way.** A new effect id needs changed effect files and a larger table. The emitter multipliers are written again at each spawn, and red has too little green and blue to multiply. A different texture would change every user of that texture.
+- **Colour file** `mods\outfits\<officer>\8\aura.txt`, at most 1024 bytes of plain text, read each time the aura starts:
+
+  ```
+  # comment
+  color = 9FD8FF
+  strength = 70
+  ```
+
+  `color` (RRGGBB, not black) is necessary; `strength` (10-100, percent of the stock opacity) is optional. `flame` is only for the energy flames; `lightning` (RRGGBB) and `lightning_strength` (10-100) are only for the lightning, in place of `color` and `strength` (`evolved_glow.md` §3). An unknown name, a name that is there twice or a bad value refuses the whole file, with a line in the log. White is used then, and also when there is no file.
+- **Together with other effects:**
+
+| Case | Result |
+|---|---|
+| Tome aura (all modes), enraged player | One aura only, the outfit's. With the setting off, theirs comes back |
+| Setting changed while a slot of type 12 stays open | `RageType12` closes a slot with the wrong look for one pass, and `PlayerFrame` opens the right one |
+| Renbu aura, Musou-full glow | Other slot types and effects; both are drawn as well |
+| Death | The aura closes when health is below 1 |
+| Two players | Each has his own instance and colour |
+| Riding | The aura follows bone 1 of the rider's model, as for an enraged officer on a horse. Not seen in the game |
+| Cutscenes | The aura is in the same slot pass as all attached effects. It shows where the event uses the player's own unit and that pass runs. Not seen in the game |
+| More than five auras of effect 171 at once | The pool has five. The game then takes instances that are in use, from number 0 on, and the player usually has number 0. His aura then turns red or jumps to an enemy, and it stays so until the setting is switched off and on. The stock scenarios set rage level 3 only six times in all |
+
+- **Menus.** There is no aura on the select screen and in the officer viewer. The effect manager `[0x75C594]` and its pools are made at battle load (`FUN_00406700`) and freed after it (`FUN_004068A0`). The menus would need the effect files in memory, a manager with its pools, a slot pass for the preview's unit, and the update and draw pass of the effects in the menu's scene.
+- **Log:** `evolved_aura: lightning ready (evolved_aura=1: ...)`, then `evolved_aura: player 1, officer 10: colour 9FD8FF, strength 70` at each start of the aura.
+
+### 3.4 The evolved outfit's energy flames (`evolved_aura` 2 and 3)
+
+They are drawn by the mod and use no effect of the game: `evolved_glow.md`. An earlier version with effect 249 in slot type 11 is gone, so slot type 11 is only the red aura of rage level 2 again.
 
 ## 4. Renbu (`renbu_mode`)
 
@@ -129,7 +173,7 @@ The first build recoloured the Musou glow (effect 0xA0) red. The user: "a generi
     - Positive gains are multiplied: players (eax = 5) by the combo-hit table (counts at 0x75607C, multipliers 1.0..5.0 at 0x75608C); AI by 2/4/8/16/32 (0x7560AC, index from the officer slot +0x30C).
   - `FUN_004f54b0`: drop one level.
 - `FUN_004e18a0(ecx = actor, float)`: AddRenbu. It does nothing while `+0xD8 > 0`, or while `+0xE0 > 0` with `+0x150 == 1`.
-- `FUN_004e1930`: returns the effective level, which is 3 during a Musou attack or Swift Attack.
+- `FUN_004e1930`: returns the effective level, which is 3 while the Renbu item (`+0xD8`) or Swift Attack runs, else `+0x11D`. Not in a normal Musou attack (corrected 2026-12-25, see the row of `+0xD8` in the first table).
 
 ### 4.2 Unlocked maximum [high]
 
@@ -202,8 +246,8 @@ How to read it:
 1. Log: `renbu hold: hooked`, `tome aura: hooked`, `musou glow: hooked`, then a `renbu diag (spawn)` line per player at each battle start.
 2. **Musou glow:**
    - With `musou_glow = 1`, fill the Musou gauge: the blue wisps appear.
-   - Switch to Off in the overlay (Image Quality): they vanish within a frame. The "full" chime and the gauge flash stay.
-3. **Tome aura:** set Image Quality > "Enraged aura during Tome attacks" to "Level 3 (Lu Bu, Hu Lao Gate)", then use a Tome (special attack).
+   - Switch to Off in the overlay (Gameplay): they vanish within a frame. The "full" chime and the gauge flash stay.
+3. **Tome aura:** set Gameplay > "Tome aura" to "Level 3 (Lu Bu, Hu Lao Gate)", then use a Tome (special attack).
    - Expect the enraged aura of an enraged officer around your officer for the duration, with no stat change; log: `tome aura: hooked` and `aura opens` rising in the diag line.
    - When it ends: the aura goes within a frame.
    - Compare "Level 2 (Xiahou Yuan, Tong Gate)" with an enraged officer of that level, and level 3 with Lu Bu at Hu Lao Gate.

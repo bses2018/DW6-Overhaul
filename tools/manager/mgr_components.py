@@ -13,16 +13,20 @@ Needs (inputs):
     jp_ps2  the Japanese PS2 disc (Shin Sangoku Musou 5 Special), image or folder: optional, voice_jp only
     jp_any  jp, or jp_ps2 with ffmpeg (the Japanese voices from the Japanese PS2 disc alone): voice_jp
     ffmpeg  ffmpeg.exe (bin\\ffmpeg.exe in the release: never asked of the player)
-    gpu     dw6tex.exe + Real-ESRGAN (local texture run)
+    gpu     never there: such a component is not made by "install" but by the command "hd"
     pack    a texture pack archive or folder        bin     the built dinput8.dll in the release
     addon   the built HDR add-on in the release
+    dw8, strikeforce, wo3u, woz, wo2    the player's other Koei games (mgr_games.py); the last two only for mgr_mods.py
+    wo3u_bgm                            Warriors Orochi 3 Ultimate Definitive Edition with the music file wo3u_bgm.py knows
+    dw3_any, dw4_any, dw5_any           Warriors Orochi 3 Ultimate Definitive Edition, or Dynasty Warriors 8 with the costume pack of that game
+    dw7_any, evolved_any                Warriors Orochi 3 Ultimate Definitive Edition, or Dynasty Warriors 8; the same or the Strikeforce disc
 Standard library only.
 """
 
 
 class Component:
     def __init__(self, cid, title, desc, needs=(), requires=(), build=(), ini=(), default=True, required=False,
-                 excludes=(), size='', time='', status='', default_if=None):
+                 excludes=(), size='', time='', status='', default_if=None, rev=1):
         self.id, self.title, self.desc = cid, title, desc
         self.needs, self.requires, self.build = tuple(needs), tuple(requires), tuple(build)
         self.ini = list(ini)            # [(section, key, value)] in dw6overhaul.ini, or (file, section, key, value);
@@ -30,6 +34,8 @@ class Component:
         self.default, self.required, self.excludes = default, required, tuple(excludes)
         self.size, self.time, self.status = size, time, status
         self.default_if = default_if    # an optional input: giving it ticks the component
+        self.rev = rev                  # one more whenever a new version of the overhaul builds other files for it: an
+        #                                 update then makes it again. Files of an older record (no rev) count as 0
 
 
 COMPONENTS = [
@@ -43,8 +49,8 @@ COMPONENTS = [
               needs=['pc', 'bin'], required=True, size='3 MB'),
     Component('hdr', 'HDR (RenoDX add-on + ReShade)',
               'HDR output with peak brightness and paper white settings in the overhaul menu. The manager '
-              'installs the add-on; ReShade itself is a free download from its own site: the button below opens '
-              'it. Pick "ReShade with full add-on support", run its setup, choose DW6_WIN.exe and Direct3D 9 '
+              'installs the add-on; ReShade itself is a free download from https://reshade.me. '
+              'Pick "ReShade with full add-on support", run its setup, choose DW6_WIN.exe and Direct3D 9 '
               '(no effect packages are needed). Install ReShade before pressing Install here, so its menu is also '
               'set to follow the controller and its first-run banner is skipped. Needs Windows HDR switched on. '
               'Without ReShade the game runs normally, in SDR.',
@@ -71,12 +77,20 @@ COMPONENTS = [
               time='about 20-30 min CPU (the terrain compiler is 10-12 min)'),
     Component('ps2_voices', 'PS2 voices',
               'The 924 PS2 voice clips the new characters, Musou modes and maps use, added to the voice bank. '
-              'Without them the new scenes are silent.',
-              needs=['pc', 'ps2', 'ffmpeg'], requires=['ps2_content'], build=['voice'], size='370 MB'),
+              'Without them the new scenes are silent. Also the lines and shouts of Ma Chao, Taishi Ci and Yue Ying that '
+              'were recorded again for the PS2, with their words: Ma Chao no longer speaks of a spear he does not carry.',
+              needs=['pc', 'ps2', 'ffmpeg'], requires=['ps2_content'], build=['voice'], size='440 MB'),
     Component('ps2_music', 'PS2 battle music',
               'The PS2 themes of Tong Gate, Ru Xu Kou and Jie Ting (added to the music bank). Without them those '
               'maps play stand-in PC tracks.',
               needs=['pc', 'ps2', 'ffmpeg'], requires=['ps2_content'], build=['bgm'], size='170 MB'),
+    Component('wo3u_music', 'Warriors Orochi 3 music',
+              '129 more tracks for the music menu on the loading screen, from your own copy of Warriors Orochi 3 '
+              'Ultimate (Steam), at the volume of the game\'s own battle music. They stand under a heading of their own, with '
+              'their titles and a random entry. Without them the menu has the music of Dynasty Warriors 6. A battle plays '
+              'one of them only when you choose it.',
+              needs=['pc', 'wo3u_bgm', 'ffmpeg'], requires=['core'], build=['bgm_orochi3'], default=False, default_if='wo3u_bgm',
+              size='320 MB', time='about 5 minutes'),
     Component('voice_jp', 'Japanese voices',
               'Battle dialogue, battle shouts and grunts in Japanese, from your own copy of the Japanese PC release '
               '(Shin Sangoku Musou '
@@ -90,12 +104,12 @@ COMPONENTS = [
               'voices later rebuilds this bank with them. The shouts and grunts of the officers and soldiers come from '
               'the same copies: the PC release first, else the PS2 disc, which has 680 of the 755 (all of the 41 '
               'playable officers; a few sounds of the generic officers and soldiers stay English). Switch it all '
-              'in the overhaul menu: Audio > Voices (applies '
+              'in the overhaul menu: Gameplay > Voices (applies '
               'at game start).',
               needs=['pc', 'jp_any'], requires=['core'], build=['voice_jp_pc'], default=False, default_if='jp_any',
               size='240-310 MB'),
     Component('movies_x360', 'HD movies from the Xbox 360 disc',
-              'The 192 cutscenes in the Xbox 360 versions: 1280x720, 2-5x the bitrate, 5.1 sound, in place of '
+              'The 192 cutscenes in the Xbox 360 versions: 1280x720 at 60 frames a second, 5.1 sound, in place of '
               'the PC ones. Needs your Xbox 360 disc (the image, or a folder of its files).',
               needs=['pc', 'x360'], requires=['core'], build=['movies_x360'], size='4.8 GB', time='a few minutes'),
     Component('movies_ps2', 'PS2 movies',
@@ -109,16 +123,27 @@ COMPONENTS = [
               'archives, or an unpacked folder). Textures and art made from the PS2 disc are installed only '
               'with a valid PS2 disc and the PS2 content.',
               needs=['pc', 'pack'], requires=['core', 'laa'], ini=[('Quality', 'texture_replace', '1')],
-              default=False, default_if='pack', excludes=['textures_gpu'], size='up to 9.3 GB'),
+              default=False, default_if='pack', size='up to 9.3 GB'),
     Component('textures_gpu', 'Hi-res textures (make them on this PC)',
-              'Makes the hi-res textures and the hi-res PS2 art on your own graphics card with Real-ESRGAN, instead '
-              'of using the download. Takes hours. Needs dw6tex.exe (a separate download on the GitHub releases page, into bin\\) and realesrgan-ncnn-vulkan, and for now the PS2 '
-              'content as well: the list of textures to make is read from the converted PS2 maps and characters. '
-              'Without a PS2 disc, use the texture pack download: its PC textures install without one.',
-              needs=['pc', 'ps2', 'gpu'], requires=['core', 'laa', 'ps2_content'], build=['textures', 'ui_hires'],
-              ini=[('Quality', 'texture_replace', '1')], default=False, excludes=['textures_pack'],
-              size='9.3 GB', time='hours (GPU)'),
+              'Makes the hi-res textures on your own graphics card with Real-ESRGAN, from your own game and from what is '
+              'installed: every texture that has none yet, also those of a texture pack that is older than an officer or a '
+              'map. Made by a command of its own, "hd" (mgr_hd.py).',
+              needs=['pc', 'gpu'], requires=['core', 'laa'], ini=[('Quality', 'texture_replace', '1')], default=False,
+              size='up to 10 GB'),
 ]
+_LOOKS = (
+    ('look_dw3', 'Dynasty Warriors 3 outfits', 'The looks of Dynasty Warriors 3.', 'dw3_any', 35, 1),
+    ('look_dw4', 'Dynasty Warriors 4 outfits', 'The looks of Dynasty Warriors 4.', 'dw4_any', 41, 1),
+    ('look_dw5', 'Dynasty Warriors 5 outfits', 'The looks of Dynasty Warriors 5.', 'dw5_any', 41, 1),
+    ('look_dw7', 'Dynasty Warriors 7 outfits', 'The looks of Dynasty Warriors 7.', 'dw7_any', 41, 1),
+    ('look_dw8', 'Dynasty Warriors 8 outfits', 'The looks of Dynasty Warriors 8.', 'dw8', 41, 1),
+    ('look_evolved', 'Evolved outfits', 'The transformed officers of Dynasty Warriors: Strikeforce, with an aura in battle.',
+     'evolved_any', 41, 2),
+)
+COMPONENTS += [Component(cid, title, desc + ' One more outfit for %d of the 41 officers, on the outfit button of the character '
+                         'select screen.' % count, needs=['pc', need], requires=['core'], build=[cid],
+                         ini=[('Content', 'extra_outfits', '1')], default=False, size='about 130 MB', time='a few minutes', rev=rev)
+               for cid, title, desc, need, count, rev in _LOOKS]
 BY_ID = {c.id: c for c in COMPONENTS}
 INI = 'dw6overhaul.ini'
 
@@ -136,8 +161,14 @@ NEED_TEXT = {'pc': 'the PC game folder', 'ps2': 'a supported PS2 disc',
                        'bin\\ffmpeg.exe)',
              'ffmpeg': 'bin\\ffmpeg.exe (part of the release download: unzip the release again)',
              'empires': 'your Dynasty Warriors 6: Empires disc for the PS3',
-             'gpu': 'dw6tex.exe + Real-ESRGAN', 'pack': 'a texture pack', 'bin': 'the built dinput8.dll',
-             'addon': 'the built HDR add-on'}
+             'gpu': 'the command "hd", which makes them', 'pack': 'a texture pack', 'bin': 'dinput8.dll of the overhaul (part of the download: unzip it again)',
+             'addon': 'the HDR add-on (part of the download: unzip it again)', 'dw8': 'Dynasty Warriors 8: Xtreme Legends Complete Edition (PC)',
+             'wo3u': 'Warriors Orochi 3 Ultimate Definitive Edition (PC)', 'wo3u_bgm': 'Warriors Orochi 3 Ultimate Definitive Edition (PC) with its music file', 'woz': 'Musou Orochi Z (PC)', 'wo2': 'Warriors Orochi 2 (Xbox 360)',
+             'strikeforce': 'Dynasty Warriors: Strikeforce (PS3)',
+             **{'dw%d_any' % n: 'Warriors Orochi 3 Ultimate Definitive Edition (PC), or Dynasty Warriors 8 (PC) with its Dynasty Warriors %d '
+                'costume pack' % n for n in (3, 4, 5)},
+             'dw7_any': 'Warriors Orochi 3 Ultimate Definitive Edition or Dynasty Warriors 8: Xtreme Legends Complete Edition (PC)',
+             'evolved_any': 'Warriors Orochi 3 Ultimate Definitive Edition (PC) or Dynasty Warriors: Strikeforce (PS3)'}
 
 
 def missing_needs(comp, have):
@@ -169,13 +200,14 @@ def dependents(cid):
     return [c.id for c in COMPONENTS if c.id in out]
 
 
-def resolve(ids, have):
-    """(selected ids after closure, {id: reason} for the ones that cannot be installed)."""
+def resolve(ids, have, settled=()):
+    """(selected ids after closure, {id: reason} for the ones that cannot be installed). settled: installed already and not
+    made again, so they need nothing."""
     sel = closure(ids)
     bad = {}
     for cid in sel:
         c = BY_ID[cid]
-        miss = missing_needs(c, have)
+        miss = [] if cid in settled else missing_needs(c, have)
         if miss:
             bad[cid] = 'needs ' + ', '.join(NEED_TEXT.get(n, n) for n in miss)
         for x in c.excludes:
@@ -233,7 +265,7 @@ BUILD_TO_COMPONENT = {}
 for _c in COMPONENTS:
     for _b in _c.build:
         BUILD_TO_COMPONENT.setdefault(_b, _c.id)
-BUILD_TO_COMPONENT['ui_hires'] = 'textures_gpu'
+BUILD_TO_COMPONENT.update(ui_hires='textures_gpu', textures='textures_gpu')
 BUILD_TO_COMPONENT['voice_jp'] = 'voice_jp'
 BUILD_TO_COMPONENT['voice_jp_ps2'] = 'voice_jp'
 BUILD_TO_COMPONENT['voice_jp_ps2only'] = 'voice_jp'

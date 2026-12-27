@@ -36,7 +36,7 @@ The census covers the merged PS2 tables against PC for characters 0–16: 8,704 
 | +0x08 | animation slot | 6 | Real per-record changes (k=7 0x3C–0x3F: PS2 has no animation, PC 60–63). | high |
 | +0x0C | next action | 3 | Real PS2 changes. | high |
 | +0x14 / +0x18 | weapon-object animation slot, bank sec3 / sec4 | 266 / 1 | `FUN_004e2330` passes it to weapon object 0 or 1 (vtable+0x98). **Rule:** on PC every reference names a slot that exists in the file's bank, otherwise it is 0x1FF. Zhao Yun: PC dropped bank-A slot 0, so 263 records become 0x1FF. Flexible families 2/15/38 use 0 instead of 0x1FF in cleared records, and family 2 uses 0x18 in restored ones; this matches the `param_1 = 0x18` special case in `FUN_004e2330`. | high |
-| +0x1C/+0x1E | unknown u16 pair | restored only | Per-character values in restored records. | low |
+| +0x1C/+0x1D and +0x1E/+0x1F | when the weapon of a hand is seen: from-frame, to-frame, for the first and for the other hand's object | restored only | `FUN_004e3d80`: FF FF = all the time. Bits 14 and 15 of +0x04 turn the two spans round. The archers hide the arrow with it; a set with another weapon needs FF there and the bits clear (`SPEC.shown`). | high (code), not seen in the game |
 | +0x20/+0x21/+0x22 | weapon attach switch: mode, from-frame, to-frame | restored only | `FUN_00507990`: mode 1 or 2 selects attach bone 0x1F or 0x20 between the two frames. Characters 0, 11 and 12 set mode 1 (other hand) in about 45 records. | high |
 | +0x24…+0x33 | 4 × (u16 cue id, u16 frame) | 406 + 24 | `FUN_0050fdf0` fires every live cue (id and frame ≠ 0xFF) whose frame falls inside the current tick, through `FUN_00574be0(id)`. **The order of the four does not matter.** Ids > 0xF4 are ignored. Ids 0x23/0x24 go to `FUN_00574eb0`: variant (id−0x23)&1, footstep-like, with rumble. **Ids 0x37/0x3F go to `FUN_00575470(0/1)`, the rate-limited voice "shout", variant 0 or 1.** Every other id goes to the generic `FUN_00599850` (sound/effect). | high (dispatch), med (labels) |
 | +0x3C | owning set id (run time) | – | Written by `FUN_0050a960`. | high |
@@ -247,6 +247,5 @@ This is the layout `FUN_0050af60` reads; the header is ((n+4)&~3)*4.
 
 - What the 0x0A/0x0B/0x0C sound is (weapon swing whoosh?), and which class suits the new weapons.
 - What PC effects 0xE5 and 0xF5/0xF6 should become.
-- What sec0 +0x1C/+0x1E mean.
 - How 60–63 are triggered (the records chain 0x3C→0x3D and 0x3E→0x3F and carry no cues).
 - None of this has been tested in game.

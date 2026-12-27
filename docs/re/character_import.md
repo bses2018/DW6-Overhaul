@@ -136,6 +136,7 @@ Data only. Empires entries 692 (`efffix`), 693 (`effg1eidx`, 331 effects), 694 (
 - Effect 287 goes back to its stock count of 2 (the kits raise it to 8, for the stand-in of 1.0.2).
 - The PS2-only colour variants of Yue Ying's bolts (fire, ice, lightning) are not wired: nothing in the motion data selects them.
 - **Order:** PS2 kits, then this layer, then `menghuo_kit.py` with both folders as its base. All three together: 246 effects, 1,048 objects (stock 234 / 974).
+- **After all of them:** Orochi's effects in ten more slots (orochi_effects.md). Slots 176, 179 and 280 look free, but stock code names them.
 
 ## 11. Meng Huo's own 42nd slot
 
@@ -145,7 +146,7 @@ Done in two stages, one user test each.
 
 ### Stage A: 42 officers, slot 41 locked [offline test passes; load and save confirmed in game]
 
-`src/game/slot42.cpp`, `[Content] menghuo=1` (default 0; an ini without that key takes it from the older `[Debug] officer_slot42`). It needs `ps2_content=3`, whose save hooks it follows. Nothing should change for the player.
+`src/game/slot42.cpp`, `[Content] menghuo=1` (default 0; an ini without that key takes it from the older `[Debug] officer_slot42`). It follows the save hooks of `ps2content.cpp`, which are there with `ps2_content=3`, and since 2026-12-26 on their own with `ps2_content=0` (new_characters.md 19). Nothing should change for the player.
 
 - **"None" is 42 instead of 41** at 153 sites (`slot42_sites.inc`, written by `tools/ps3/make_slot42_inc.py`): SM5MOD's 33 + 115 and five of ours, 0x40420A, 0x404221 (FUN_00404200), 0x42CB96 (result commit), 0x4234A3 and 0x5E3820 (kingdom table readers). SM5MOD replaces those functions with C code; changing their operands is enough.
 - **Kingdom table** 0x716A2C (4 x 13 officers, rows end with "none"): its ten 41s become 42. Slot 41 is not listed yet.
@@ -164,11 +165,11 @@ Done in two stages, one user test each.
 - **Pillar:** weapon model 147 (`W147_SoldierRapier0`) is an ordinary loose file. No unit type carries it, and rows 144-146 already have his grip class and attack values, so only his box in WeaponModelData row 147 is new.
 - **Sites** (`slot42_content.inc`, written by `tools/ps3/make_slot42_content_inc.py`): 28 inline hooks, 4 function detours, 25 byte edits, 17 table references. The six longer tables are copies of the stock ones, made after `InstallPs2WeaponNames` has written to it.
 - **Unit type 41 is Yi Ji** in stock: section 1 of scenarios 05, 13, 19, 20, 21, 29, 30, 31, 33 and 43, section 2 of 14, and section 1 of our 58 and 62; never in event actions. He moves to row 331 (otherwise used only by a random pick in Challenge mode) when unittype.bin and each scenario file are read.
-- **ps2content.cpp:** NamedCap counts him, the victory camera of motion set 65 is Xu Zhu's.
+- **ps2content.cpp:** NamedCap counts him, the victory camera of motion set 65 is his own (Empires entry 688: 34 cameras x 2, big-endian G1A, number 33; `menghuo_kit.py` appends it to `camera/wlview.bin` as number 34, `g_wincam_own`). With a file that does not have it he gets Xu Zhu's, which misses him by 143 units on average when he wins and 279 when he loses; his own by 25 and 72.
 - **Name pictures:** `tools/ui/officer_names.py guest` paints cell 41 and copies Yi Ji's to 331, in `ui/name_e.lzp` and both 2x textures.
 - **Test:** `tests/slot42_content_test.inc` runs every hook next to the instructions it replaced over all register values, and the game's own copy loops, texture lookup and skill row getter.
 
-Placeholders: Xu Zhu's voice group (until stage D) and riding/swimming row; all three weapons are "Stone Pillar".
+Placeholders: Xu Zhu's voice group (until stage D) and riding/swimming row; all three weapons were "Stone Pillar" (since 2026-12-25: Earth Shaker, Storm Shaker, Bane Shaker for Standard, Strength, Skill, the names of the PSP Special as the Koei wiki gives them, https://koei.fandom.com/wiki/Meng_Huo/Weapons).
 
 Not confirmed in game yet: a battle to its result screen, save and restart with him, two players, the interim save, Yi Ji in a stage.
 
@@ -194,7 +195,7 @@ Not confirmed in game yet: a battle to its result screen, save and restart with 
 
 ### Stage D: his voice [confirmed in game 2026-12-24]
 
-The voice group (unit type field 2) picks a unit's sound bank (se.bin pair 13 + group), its victory and defeat voices and its spoken lines. SM5MOD adds a 55th group with new sound numbers. That is not needed: groups 51-53 (pairs 64-66) exist but the game skips them when it loads banks (0x59CB6B, 0x598AFD), and only three unused unit types (332-334) name 52 or 53. **Group 53 becomes his**, with its own sound numbers 1323-1341; 51 has his hit sounds (below) and 52 is left. Row 332 moves to group 52.
+The voice group (unit type field 2) picks a unit's sound bank (se.bin pair 13 + group), its victory and defeat voices and its spoken lines. SM5MOD adds a 55th group with new sound numbers. That is not needed: groups 51-53 (pairs 64-66) exist but the game skips them when it loads banks (0x59CB6B, 0x598AFD), and only three unused unit types (332-334) name 52 or 53. **Group 53 becomes his**, with its own sound numbers 1323-1341; 51 has his hit sounds (below), and 52 is Orochi's (section 13). Row 332 moves to group 52, with Orochi's voice all three move to 51.
 
 `tools/ps3/menghuo_voice.py` builds one file from the player's Empires disc, `guests/menghuo/voice.bin` (3.2 MB): 15 battle shouts, 51 spoken lines with their English text, the victory and defeat voices. It becomes archive entry 0x46F, the last free dummy, so `voice.bin`, `se.bin` and `message_e.bin` are not touched and he works with the English and the Japanese voices. He always speaks English.
 
@@ -203,7 +204,7 @@ The voice group (unit type field 2) picks a unit's sound bank (se.bin pair 13 + 
 - **Voice numbers 8000-8052** are his clips. The numbers between the voice file's last and 8000 stay silent, as before.
 - **Sites** (`slot42_voice.inc`, 16 hooks, 4 byte edits, 3 bounds): bank load (`FUN_0059c7b0`) reads his two blocks from 0x46F; 0x598B02 lets battles load group 53; sounds of groups 41-53 get random pitch and groups 47-53 a pause between shouts, which are for soldiers, so both end at 52 now; one shout at a time as for officers (0x59CE0B); shout columns 15/16 and the result screens (0x40AE8C, 0x40AFAD) use 8051/8052; the three line getters (0x53FD03, 0x5734A0, 0x57368D) return his text.
 - **Without the file, or if a site differs:** Xu Zhu's voice, as in stage B.
-- **Test:** `tests/slot42_voice_test.inc` runs the game's own functions over every group, sound number, voice number 0-8199 and unit type, before and after the install: 113,123 cases, the same for everyone else (also with the stock voice count, `/DFAKE_VOICES=4016`). The 15 shouts read back from `voice.bin` are the converted samples.
+- **Test:** `tests/slot42_voice_test.inc` runs the game's own functions over every group, sound number, voice number 0-8899 and unit type, before and after the install: about 119,000 cases, the same for everyone else (also with the stock voice count, `/DFAKE_VOICES=4016`). The 15 shouts read back from `voice.bin` are the converted samples.
 
 **His hit sounds [offline test passes; not yet confirmed in game].** Ten sounds of his moves were silent, because the PC does not have them.
 
@@ -219,7 +220,7 @@ The voice group (unit type field 2) picks a unit's sound bank (se.bin pair 13 + 
 He is an entry of the installer's Mods tab, and "Empires effects" (section 10) is another (installer_pipeline.md 9). Three settings, in the menu and the add-on too, all read when the game starts:
 
 - **`menghuo`.** Off with his files still installed: Yi Ji's name number goes to 331, because cell 41 of the name sheet reads "Meng Huo".
-- **`menghuo_level50`.** Level 50, 99,999 experience, title 153, all 49 skills, unlocked. Only the live record is raised, and never lowered. `save_guests.dat` keeps the earned one, so switching the option off brings it back. A record that is full already is left alone and saved as usual. Experience gained while he is raised does not count. An interim save made while raised and continued with the option off may carry the level over.
+- **`menghuo_level50`, `guests_level50`.** Removed on 2026-12-26: they raised the live record to level 50 and kept the earned one in the file. The save editor of the launcher does it for good.
 - **`menghuo_unlock_in_battle`.** The PSP Special's rule: scenario 36, target 0 (Han Zhong, Shu side, "Take West Fort and Northeast Fort in 15 min."). His pair goes behind the table at 0x70EC68, at 0x70ECBA (zero padding), and the loop in `FUN_0042c540` runs to 41 (0x42C848 `cmp eax,28h`, byte 0x42C84A to 29h). He starts locked only without any progress: the unlocked flag, a level, experience or an unreadable `save_guests.dat` all count as having him, and the flag in the file never goes back to 0.
 - **Test:** `tests/slot42_options_test.inc`, every combination of the options, with today's file layout.
 
@@ -230,3 +231,139 @@ Open:
 - An interim save made before this build may hold unit 41 as Yi Ji.
 - The Challenge mode eye strip (0x5FCBC0) and random pool do not know him.
 - The voice test gallery does not list his voices (0x5E6B1F).
+
+## 12. Officer slots from a table: Orochi, Jiang Wei, Da Qiao [offline tests pass; of Orochi the author has played a battle]
+
+Each added officer is now one row of `kGuestTable` (`src/game/slot42_guests.h`). Orochi is row 1: `[Content] orochi`, default 0. His files come from the player's own Warriors Orochi 3 Ultimate (import_orochi.md) and are in `mods/guests/orochi`. Jiang Wei (row 2, officer 43, `jiangwei`, Shu) and Da Qiao (row 3, officer 44, `daqiao`, Wu) came next, both default 0; what they need is in new_characters.md 5. A further officer needs a setting, a row, his files and pictures, and no new code in `slot42*`, up to 52 officers in the lists.
+
+| | Meng Huo | Orochi | row g |
+|---|---|---|---|
+| Officer (permanent: `save_guests.dat` stores it) | 41 | 42 | 41 + g |
+| Model, motion set | 73, 65 | 74, 66 | 73 + g, 65 + g |
+| Textures | 200, 201 | 202, 203 | 200 + 2g, 201 + 2g |
+| Weapon group and rows | 48, rows 144-146 | 59, rows 177-179 | in the row |
+| Weapon models | 147 | 160, 161, 163 | in the row |
+| Voice group, voice numbers | 53, 8000-8052 | 52, 8053-8105 | 53 + g from g = 2 on, 8000 + 53g |
+| Stand-in (riding, and what is missing) | Xu Zhu | Lu Bu | in the row |
+
+### "Nobody" and missing files
+
+- **"Nobody" is one more than the last wanted officer:** 42 with Meng Huo alone, 43 with Orochi, at the same 153 sites.
+- With `orochi=0` the changed bytes of the exe are the ones of the version before, apart from five hooks for the interim save. With both settings off, only the six bytes for Yi Ji's name change, as before.
+- **A missing or damaged file** drops Orochi before the counting, so the exe then has the same bytes as with `orochi=0`. The log names the file. The check covers type and size, not each value inside. `weapon_b`, `weapon_c` and `chara42.lzp` can be missing: `weapon` and Lu Bu's pictures take their place.
+- `moves.bin` is replaceable. The check adds up the part sizes in the file itself; no size and no clip offset is in the code.
+- He is open from the start. The unlock option is for Meng Huo only.
+
+### Save files
+
+- **`save.dat` stays stock.** `save_guests.dat` keeps its 1424 bytes and version 1. It always had records for officers 41-48.
+- **An untouched record gets the first weapon.** Older versions wrote the empty slot 42 with weapon row 147. The rule compares bytes 0x00-0xA3 of the record with what the empty slot was written with: all equal means never played, and only the weapon at +8 becomes 177. The "unlocked" flag at +0xA4 does not count. A battle changes at least the experience (+0x98) or the last weapon (+8), the skill screen +0.
+- **Interim save.** With officer 42 or later as a player, `save.dat` says "no interim save" and a former padding byte of `save_guests.dat` (offset 73) says that there is one. The stock game cannot resume it. If that officer is switched off, it is not offered but kept, until a new interim save takes its place.
+- **Unit types in the interim save** are written with their stock numbers and translated back on load. So a changed content setting does not mix up two officers, and Yi Ji's 331 from an older version stays 331.
+- **A second file.** Officers 49-56 would go to `save_guests2.dat`, tied to `save.dat` by its own CRC. The code is tested with 16 made-up officers and with Tadakatsu (49), the first one who uses it (`new_characters.md` 15), and with Keiji Maeda (50), the second. It never ran in the game.
+
+**What an older version does** (tested with a build of d81504b on copies of a real save, new -> old -> new): it reads the file, keeps Orochi's record byte for byte and keeps him locked. It clears the notes about stored numbers, so the newly unlocked officer, Orochi's lines in the ranking and the interim save with him are lost; the interim save is not offered. `save.dat` and Meng Huo's record do not change. **One trap:** the older version wants `ui/skill_tree.bin` with exactly 42 rows. With Orochi's 43-row file installed, it keeps Meng Huo locked, with his record safe, until the older file is back.
+
+### The game's own unit types 42 and up
+
+`unittype.bin` has minor officers at 42 and up, and many battles use them. There are no empty rows for them.
+
+- **A borrowed row for one battle:** the lowest row of 57-325 whose number the scenario file does not hold. The row (kingdom, voice group, model, motion set, weapon, values) and the name are copied from the original's. All mentions in the file change, also those in event actions. The next battle load gives the row back.
+- **The name picture** is the original's cell, through the hook at 0x5581AB. For example, 42 -> 83 in scenario 32 and 42 -> 68 in scenario 43, both with cell 42. **The dialogue** takes the face from the model in the row, the name from its first field and the line from its voice group (0x53FCBF, 0x53FE15, 0x53FF22, 0x53D6F0), and all three are copied. Action 20 brings its own face and name numbers; in the 63 files its name number is never 41-56, so nothing there needs a change. Both are read from the code and the files, not seen on the screen.
+- **Yi Ji stays at 331.** With Orochi alone and without Meng Huo's name sheet his cell is 41.
+- **Test:** 63 scenario files, before and after, entry by entry. With 16 officers 100 rows are borrowed, at most 7 in one battle; in scenario 32 also 43 -> 84.
+
+### Weapon rows and archive entries
+
+- **Rows 174-179:** 174 means "no weapon". 175 and 176 are in the same group, have no data, and nothing names or gives them. 177-179 are his. The table ends at row 173 in the file, so it is copied to 255 rows when the game loads it (0x4EF66F).
+- **Bounds:** 15 tests "below 174" are now "not 174". The group limits at 0x42AF07 and 0x52D3EE went from 0x3A to 0x7F. No table has the group as index except two: the model table, which is ours, and the 38-entry trail table, which has a bound and gives groups past its end one trail, right for his weapon. The reach compares only with group 16.
+- **Bytes:** every reader of a weapon row takes it without a sign, so rows up to 254 work.
+- **Drops** come from the group of the player's own unit row, so stock officers cannot reach 174-179. Groups 52 and 55-57 look free, but the game writes them during a battle.
+- **Archive entries.** The last free dummies are used up, and the loader refuses ids from 0x624 up. Its test is signed, so his entries have negative numbers that lead to a private table, at any load address (tested below and above 2 GB).
+
+### His moves
+
+The three triangle changes of the Lu Bu test (import_orochi.md) are now flags in the row, so they work for his own set 66. The test switch on Lu Bu works as before. Jump, dash, horse and clash moves and the voice are still Lu Bu's.
+
+### Voices of several officers
+
+`src/game/slot42_voice.cpp`. Meng Huo's voice (stage D) is now the first of up to 16. The hooks read tables by voice group. [offline test passes; not yet confirmed in game]
+
+- **The flag `kMovesOwnVoice`** in the row gives an officer a group of his own and `guests/<name>/voice.bin`, in the format of stage D. **With the flag and without the file he is silent, not locked.** Without the flag he speaks with his stand-in's voice; so do Jiang Wei and Da Qiao now.
+- **Silent** means: a battle stops loading sound banks at the first one that fails, so the hook at 0x59C9C0 says "loaded" for his bank. His lines end in `@99999`, a voice that nobody has. A line without a number would play voice 0.
+- **One archive entry for all files.** 0x46F spans them, from the first to the last; each clip has its offset within it.
+- **Limits.** Groups 52 and 53 are below the limits of the sound code. 54 stays unused, because its first sound would have the number that means "none" (0x53E). From the third added officer on the groups begin at 55. Only then 36 limits for groups, banks and sound numbers go up (`VOICE_GROUPS`, `VOICE_BANKS`, `VOICE_SOUNDS` in `slot42_voice.inc`); each is checked first.
+- **With Meng Huo alone** the code writes the same values at the same places as before. The test of stage D passed without a change (116,381 cases); the exe was not compared byte by byte.
+- **The raised limits are not used by any officer of today.** They are proven only offline, with made-up officers. The first real one needs a test in the game.
+- **Test:** the test of stage D runs with Meng Huo alone, with Orochi alone, with both, with a missing and a cut file, with all four officers of today, and with four owners of 16 officers: about 119,000 cases each. Everyone else is the same as before.
+- **A further voice from Warriors Orochi 3 Ultimate** is a row in `tools/wo3u/guest_voice.py` and the flag.
+
+### How many officers fit
+
+| What | Limit for all added officers |
+|---|---|
+| Arrays of the DLL, two save files | 16 |
+| **Officer lists**, "Officer lists" below | **11**, and 16 officers in a kingdom. The 12th is active, but not in the lists, and the log says so |
+| Weapon rows 177-254 | 26 with own rows |
+| Weapon models below 0xB4 that no weapon row names | 85, three per officer; whether other code uses some was not checked. 160 and 161 have the archive entry of the crossbow (159), 163 the arrow's (162), and no file of their own |
+| Models below 96 (sort keys begin there) | 23 |
+| Borrowed unit rows | 16 tested |
+| Archive entries, skill tree rows | no limit met |
+| Pictures: own sheets from officer 43 on | 44 cells each (icon, face, strip, plate); 6 large portraits in texture 9 of `charasel_e.lzp` |
+
+**Rims of the strips (2026-12-26).** The half faces (texture 33 cells 42 and 43, texture 43) had a broken rim: dark or missing at the top and in the corners. `strip()` in `tools/ps3/menghuo_art.py` took a pixel from the stock strips only where the 41 pictures are nearly the same, but the light rim is mixed with the face under it (at 2x a tenth on the outer pixel, up to half on the inner one), so most of it counted as face. Now `strip_frame()` separates both: the share of the face is the spread of the 41 pictures at the pixel against the spread a little further in, the rim is what remains of their mean. Of 1,255 rim pixels, 317 to 588 were outside the range of the stock strips by more than 12 of 255, now 4 to 56. Offline only, not yet seen in the game.
+
+**Pictures.** The stock sheets of `station_e.lzp` have few free cells (61 and 62 are taken). From officer 43 on the pictures are in textures 41 (icon), 42 (face), 43 (strip) and 44 (name plate) at the end of the bank, one cell per officer. The draw calls can change sheets: icons, faces and plates take the texture number from a small template (0x713548, 0x713558, 0x7135A8) that goes to `FUN_00566BA0`, and the strip reads its texture at 0x55D8F8 and, for the chosen face, at 0x55DA97. The large portraits are in texture 9 of `charasel_e.lzp`, behind the stock ones. If a bank lacks these textures, the stand-in's picture is shown. `tools/newchars/art.py` draws them.
+
+### Officer lists
+
+`src/game/slot42_lists.h`. The stock game has 4 rows of 13 cells in four places:
+
+| Place | Used by |
+|---|---|
+| Kingdom table 0x716A2C, 52 bytes | `FUN_00423490` (officer to kingdom), the gallery |
+| Officer select, cells at screen + 0x58 | Free Mode, Challenge, two players |
+| Officer viewer of the gallery, cells at screen + 0x1B54 + 0x8E8 | gallery |
+| Strip of faces, cells at + 0x7C0, 13 sprites at + 0x4A4 | the two screens above |
+
+Musou mode has its own list of stock officers and is not changed.
+
+- **As long as no kingdom has more than 13 officers**, only free cells of the table change, as for Meng Huo.
+- **With a longer row** (Da Qiao is the 14th of Wu) the 52 cells of each screen stay where they are, but the rows are stored without gaps. A row starts where the ones before it end. The 18 places that calculated row x 13 ask `RowStart`, and four functions of ours fill the rows. A kingdom can have 16 officers, all four together 52.
+- **Drawing.** A row of up to 13 is drawn by the game. A longer one is drawn by `DrawFaces`, which does the same with another distance: 13 faces are 44 units apart, 14 are 40.6, 15 are 37.7, 16 are 35.2. A face is about 39 wide, so 14 have a small gap and 16 overlap by 4. The row begins and ends where the row of 13 does. The sprites 14-16 are in the DLL and go into the game's draw list as one more pair.
+- **Gallery.** "Next officer" on the pages went through a flat list of 41 with the page masks behind it. From the third added officer on both are ours. Added officers have the viewer, menu, weapons and skills, not the story and the voices.
+- **Too many:** a 17th officer in a kingdom, or the 53rd in all, stays out of the lists. He is active, his record is kept, `FUN_00423490` says "no kingdom", and the log says "no place left in the officer lists".
+
+**Test** (`tests/slot42_lists_test.inc`, part of `slot42_test`): the game's own code for opening, buttons, strip and gallery runs on made-up screens. Every kingdom and every place with left, right, kingdom change, choose, outfit and information; each officer as the first of two players; rows of 1 to 16 officers through locks; the drawing of rows of 14, 15 and 16 against the game's own drawing of 13 of the same faces, frame by frame (opening, moving, kingdom change, closing). With 16 made-up officers also a 17th in a row and the 53rd.
+
+### 56 officers: a way [not built]
+
+The author's full list is 53: Wei 13 (Cai Wenji), Wu 14, Shu 12, Other 14. No row is longer than 16, so rows and drawing are done. Only the 52 cells are short, in three places (officer select, viewer, strip).
+
+1. **Cells in the DLL.** Three arrays of 4 x 16 numbers. Every reader takes the value of `RowStart`, multiplies it by 4 and adds it to an address inside the screen. So `RowStart` can return `(address of our cells - address of the screen's cells) / 4 + start of the row`; the sum is right modulo 2^32, also above 2 GB. Both addresses are multiples of 4. This needs one constant per kind of screen and no new hook for the readers.
+2. **Writers.** `SelectRows` and `GalleryRows` are ours and write to the array. In the strip the store at 0x55C805 already goes through the row start (`Hook_STRIPFILL`).
+3. **`MakeLists`**: the limit 52 becomes 64.
+4. **Everything else for officers 53-56** (guests 12-15): `kMaxGuests` is 16, so 57 officers fit. Officers 49 and up go to `save_guests2.dat`; that code is tested, but never ran in the game. Seven or more own portraits need a second texture in `charasel_e.lzp`; the row of `kGuestTable` names the texture already.
+
+| Risk | Why | How to check |
+|---|---|---|
+| low-medium | An index that leaves the screen object: a reader that is not on the list of 18 would read a wrong cell. All known ones are found by the multiplication by 13 | fill the screen's own 52 cells with a number that does not exist; the list test must never see it |
+| low | Two strips at the same time would share the array. Officer select and gallery are not open together, but this was only read in the code | the array can be tied to the strip's address |
+| low | Something that saves or copies the screen object together with its cells | not searched for: look for it first |
+
+If a kingdom ever needs more than 16: 17 faces would be 33 units apart and overlap by 6. `kLongRow` and the number of extra sprites are the only two values. More than about 18 needs a second page.
+
+### Tests
+
+- `tests/slot42_test.cpp` with `slot42_guests_test.inc`: Meng Huo off and on x Orochi off and on, missing and damaged files, all battles, interim saves, copies of real save files. It also runs above 2 GB (`/BASE:0x90000000`) and with 16 officers (`/DDW6OV_TEST_GUESTS`).
+- `test_orochi_test.cpp` and `test_orochi_weapon_test.cpp`: set 66 plays like Lu Bu's set with the same file.
+- `extra_outfits_test.cpp`: without added officers, with Meng Huo, with all four.
+- With both new settings off, the changed exe is the same as without this code: compared byte by byte for 13 mixes of settings, below and above 2 GB.
+
+### Open
+
+- **Everything in the game itself:** select screen, a battle to its result, save and restart, the interim save, two players, pictures, scenarios 32 and 43.
+- The battle log in an interim save (64 lines) and its raw event block keep the numbers of the moment. After a changed setting a line can name another officer.
+- An older version that resumes a new interim save without added players shows Yi Ji as Meng Huo.
+- With both settings off, a hidden interim save is lost as soon as the game saves.
+- Gallery and Challenge mode are tested offline only. Dictionary and camp submenu were not checked.

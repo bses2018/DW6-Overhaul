@@ -226,7 +226,34 @@ All of these are in `src/game/engine_fixes.cpp` unless noted. They are always on
 - **More:** `docs/re/engine_extension.md` §1 (design) and §2 (the 87-site patch list).
 - **Finding it elsewhere:** the same approach should work for any game whose limits are compile-time counts. The hard part is the inventory of every reader.
 
+### 3.10 A sound that does not load crashes the battle
+
+`FUN_00598910` (called by the battle's loading, `FUN_00409C20`, in the background) loads the general sounds (bank 12), one voice bank per voice group of the battle's units (`FUN_00598A70`), and the stage's sounds (`FUN_0059A010`, `[battle sound]+0x98`). Every step runs only after a good one, and nobody reads the result. The first frame of the battle then reads the stage sounds: null read at `0x59A61D`. Seen on 2026-12-13 (new maps) and 2026-12-25 (Orochi, first battle after his new voice was installed).
+
+- **The cause of the second crash is not proven.** Offline, the game's own code loads every battle with every added officer and the installed files (`tests/battle_sound_test.cpp`, 315 battles in a row). So it needs something that happens only in the running game.
+- **Suspect 1: the loader is told to stop.** One loader serves battles and spoken lines. `FUN_0059F160` stops a line that is still being loaded and calls `FUN_00402AB0` without asking whose work the loader does. After that every read fails.
+- **Suspect 2: the sound memory.** The pool has 48.5 MB. The banks of the added officers go to port 5, which is never emptied: up to 41 MB with four of them, music and streams not counted.
+
+**Fix** (`src/game/battle_sound.cpp`): every step runs. A bank that fails is logged with the reason (readable or not, loader told to stop, largest free block, loaded banks), tried again at once, and once more at the start of the battle (`0x40A65D`). Stage sounds that fail become the empty two-set form. A spoken line no longer stops the loading of a battle, and the log names whoever else does (`0x402AB0`). The added officers' banks are closed at the end of a battle (`0x40A18A`).
+
 ---
+
+### 3.11 A log line stops the game while the drive does not answer
+
+- **Seen:** 2026-12-25 06:30:27, a battle stood still for 11.3 s. The frame's own times: `log 11269.05 ms (4)`, 1.4 ms of it on the CPU. Two lines waited 7.4 and 3.8 s; another thread waited 3.8 s for the same lock.
+- **Cause:** `LOG()` wrote and flushed the file on the thread that called it, mostly the drawing thread. Why the drive did not answer is **not known**. Test jobs were reading and writing on the same drive (an NVMe SSD), and Windows had logged two resets of it in the two days before, but none at that moment. No debug viewer was open afterwards, so the debug output call is an unlikely cause.
+- **Fix** (`src/core/log.cpp`): a line only goes into a queue, and a thread of its own writes the file. The crash logger writes the waiting lines itself (`Flush`, at most 2 s), and so does the end of the process (`Finish`). At most 4 MB wait. A write of 100 ms or more is named: "log: the drive took N ms". The debug output is only used with a debugger.
+- **Limits:** the game's own reads from that drive still wait when it does not answer.
+- **Test:** `tests/log_test.cpp`: a pipe nobody reads stands for the drive. 8,000 lines from four threads, slowest call 0.2 ms, every line there and in order afterwards; a crash and an end of the process lose no line.
+
+### 3.12 A battle's scene memory is too small for full movesets
+
+- **Seen:** 2026-12-26, Wu Zhang as Lu Bu with eight added movesets on: crash while loading, null read at `0x509BCD`.
+- **Cause:** a battle's 3D scene (bodies, motion sets, objects) lives in one block of 95 MB, cut from the game's main memory (`0x409988`: `mov eax,0x5F00000`). A battle loads the motion sets of all its units, up to 30 (`FUN_004F0210`). The game's officers have 0 to 4 MB each because most share the common clips; an added moveset is complete and has 8 to 11 MB. That battle needs 47 MB with the game's sets and 74 MB with the eight. The block was full in the 21st of 27 sets (Guan Ping's, read from the crash dump). The clip reader `FUN_00664AA0` then returns null, and `FUN_00509B60` uses it unasked. The main memory had 118 MB free at that moment.
+- **Fix** (`src/game/battle_memory.cpp`): the block grows by up to 64 MB, by what the main memory can spare (40 MB stay for what a battle takes afterwards), never below the stock size. A clip that still finds no memory is left out and logged. The game then handles it like a clip the set does not have (`FUN_0050A960`: the common clip of that action, else the first one of the set). The log names the size, what the motion sets took and what is left.
+- **Test:** `tests/battle_memory_test.cpp` with the list of `tools/motion_memory.py --list`: the game's own memory and clip code. In the stock block the crash's battle runs full in the same set; in the larger one 64 battles with every moveset on and the two largest added officers as players lose nothing and keep at least 37 MB.
+- **For new movesets:** run `tools/motion_memory.py` again; the table shows the most crowded battles (70.7 MB with all sixteen sets, plus 20 MB for two players; it was 75 with eleven of them before the motion files became half as large, docs/formats/g1a.md 5). With `--that-day` the test's replay of the crash gets the files of that day (`A:/dw6_work/crash/that_day`). The 13 sets of soldiers in it are taken from that one battle. Rule: what a battle needs beyond the game's own sets, players included, must stay below the 64 MB that were added; the tool says so (46.9 MB with all sixteen).
+- **Not yet seen in the game.** The lines "battle memory:" in the log give the real numbers.
 
 ## 4. Rendering performance
 

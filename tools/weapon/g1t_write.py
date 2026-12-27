@@ -207,73 +207,90 @@ def mip_chain(w, h, px, opaque, min_dim=4):
 # --------------------------------------------------------------------------------------------- DXT5
 
 
-def _565(c):
-    r, g, b = (max(0, min(255, int(round(v)))) for v in c)
-    return ((r * 31 + 127) // 255) << 11 | ((g * 63 + 127) // 255) << 5 | ((b * 31 + 127) // 255)
+def _fit(cols, r0, g0, b0, r1, g1, b1):
+    """(error, colour 0, colour 1, 16 indices) with these ends.  Written out by hand: it runs 100,000 times for one page.
+    sum() where x + y + z would do, ** 2 where x * x would: they round differently, and the pages must stay the same."""
+    c0 = ((max(0, min(255, round(r0))) * 31 + 127) // 255 << 11 | (max(0, min(255, round(g0))) * 63 + 127) // 255 << 5
+          | (max(0, min(255, round(b0))) * 31 + 127) // 255)
+    c1 = ((max(0, min(255, round(r1))) * 31 + 127) // 255 << 11 | (max(0, min(255, round(g1))) * 63 + 127) // 255 << 5
+          | (max(0, min(255, round(b1))) * 31 + 127) // 255)
+    if c0 < c1:
+        c0, c1 = c1, c0
+    r, g, b = c0 >> 11, c0 >> 5 & 63, c0 & 31
+    r0, g0, b0 = r << 3 | r >> 2, g << 2 | g >> 4, b << 3 | b >> 2
+    idx, err = [], 0.0
+    if c0 == c1:
+        for r, g, b in cols:
+            r -= r0
+            g -= g0
+            b -= b0
+            err += sum((r ** 2, g ** 2, b ** 2))
+        return err, c0, c1, [0] * 16
+    r, g, b = c1 >> 11, c1 >> 5 & 63, c1 & 31
+    r1, g1, b1 = r << 3 | r >> 2, g << 2 | g >> 4, b << 3 | b >> 2
+    r2, g2, b2 = (2 * r0 + r1) / 3, (2 * g0 + g1) / 3, (2 * b0 + b1) / 3
+    r3, g3, b3 = (r0 + 2 * r1) / 3, (g0 + 2 * g1) / 3, (b0 + 2 * b1) / 3
+    for r, g, b in cols:
+        x, y, z = r - r0, g - g0, b - b0
+        best, i = sum((x ** 2, y ** 2, z ** 2)), 0
+        x, y, z = r - r1, g - g1, b - b1
+        d = sum((x ** 2, y ** 2, z ** 2))
+        if d < best:
+            best, i = d, 1
+        x, y, z = r - r2, g - g2, b - b2
+        d = sum((x ** 2, y ** 2, z ** 2))
+        if d < best:
+            best, i = d, 2
+        x, y, z = r - r3, g - g3, b - b3
+        d = sum((x ** 2, y ** 2, z ** 2))
+        if d < best:
+            best, i = d, 3
+        idx.append(i)
+        err += best
+    return err, c0, c1, idx
 
 
-def _unpack565(v):
-    r, g, b = (v >> 11) & 31, (v >> 5) & 63, v & 31
-    return (r << 3 | r >> 2, g << 2 | g >> 4, b << 3 | b >> 2)
+SHARE = 1.0, 0.0, 2 / 3, 1 / 3
 
 
 def _color_block(cols):
-    def fit(c0, c1):
-        v0, v1 = _565(c0), _565(c1)
-        if v0 < v1:
-            v0, v1 = v1, v0
-        p0, p1 = _unpack565(v0), _unpack565(v1)
-        pal = [p0, p1, tuple((2 * a + b) / 3 for a, b in zip(p0, p1)), tuple((a + 2 * b) / 3 for a, b in zip(p0, p1))]
-        if v0 == v1:
-            pal = [p0] * 4
-        idx, err = [], 0
-        for c in cols:
-            ds = [sum((c[k] - p[k]) ** 2 for k in range(3)) for p in pal]
-            i = ds.index(min(ds))
-            idx.append(i)
-            err += ds[i]
-        return err, v0, v1, idx
-
-    mean = [sum(c[k] for c in cols) / 16 for k in range(3)]
-    cov = [[sum((c[i] - mean[i]) * (c[j] - mean[j]) for c in cols) for j in range(3)] for i in range(3)]
-    axis = [1.0, 1.0, 1.0]
+    red, green, blue = zip(*cols)
+    mr, mg, mb = sum(red) / 16, sum(green) / 16, sum(blue) / 16
+    away = [(r - mr, g - mg, b - mb) for r, g, b in cols]
+    rr, rg, rb = sum([r * r for r, _, _ in away]), sum([r * g for r, g, _ in away]), sum([r * b for r, _, b in away])
+    gg, gb, bb = sum([g * g for _, g, _ in away]), sum([g * b for _, g, b in away]), sum([b * b for _, _, b in away])
+    x = y = z = 1.0
     for _ in range(6):
-        axis = [sum(cov[i][j] * axis[j] for j in range(3)) for i in range(3)]
-        n = math.sqrt(sum(a * a for a in axis))
+        x, y, z = sum((rr * x, rg * y, rb * z)), sum((rg * x, gg * y, gb * z)), sum((rb * x, gb * y, bb * z))
+        n = math.sqrt(sum((x * x, y * y, z * z)))
         if n < 1e-9:
-            axis = [0.577, 0.577, 0.577]
+            x = y = z = 0.577
             break
-        axis = [a / n for a in axis]
-    proj = [sum((c[k] - mean[k]) * axis[k] for k in range(3)) for c in cols]
-    lo, hi = min(proj), max(proj)
-    best = fit([mean[k] + hi * axis[k] for k in range(3)], [mean[k] + lo * axis[k] for k in range(3)])
-    # one least-squares refinement of the endpoints from the chosen indices
-    wmap = {0: 1.0, 1: 0.0, 2: 2 / 3, 3: 1 / 3}
+        x, y, z = x / n, y / n, z / n
+    along = [sum((r * x, g * y, b * z)) for r, g, b in away]
+    lo, hi = min(along), max(along)
+    best = _fit(cols, mr + hi * x, mg + hi * y, mb + hi * z, mr + lo * x, mg + lo * y, mb + lo * z)
+    # least-squares refinement of the endpoints from the chosen indices
     for _ in range(2):
-        err, v0, v1, idx = best
-        a = [wmap[i] for i in idx]
-        aa = sum(x * x for x in a)
-        bb = sum((1 - x) ** 2 for x in a)
-        ab = sum(x * (1 - x) for x in a)
+        near = [SHARE[i] for i in best[3]]
+        far = [1 - a for a in near]
+        aa, bb, ab = sum([a * a for a in near]), sum([a ** 2 for a in far]), sum([a * b for a, b in zip(near, far)])
         det = aa * bb - ab * ab
         if abs(det) < 1e-9:
             break
-        e0, e1 = [], []
-        for k in range(3):
-            ax = sum(x * c[k] for x, c in zip(a, cols))
-            bx = sum((1 - x) * c[k] for x, c in zip(a, cols))
-            e0.append((bb * ax - ab * bx) / det)
-            e1.append((aa * bx - ab * ax) / det)
-        cand = fit(e0, e1)
+        r0, g0, b0 = (sum([a * c for a, c in zip(near, x)]) for x in (red, green, blue))
+        r1, g1, b1 = (sum([a * c for a, c in zip(far, x)]) for x in (red, green, blue))
+        cand = _fit(cols, (bb * r0 - ab * r1) / det, (bb * g0 - ab * g1) / det, (bb * b0 - ab * b1) / det,
+                    (aa * r1 - ab * r0) / det, (aa * g1 - ab * g0) / det, (aa * b1 - ab * b0) / det)
         if cand[0] < best[0]:
             best = cand
         else:
             break
-    err, v0, v1, idx = best
+    _, c0, c1, idx = best
     bits = 0
     for i, x in enumerate(idx):
         bits |= x << (2 * i)
-    return struct.pack('<HHI', v0, v1, bits)
+    return struct.pack('<HHI', c0, c1, bits)
 
 
 def _alpha_block(al):

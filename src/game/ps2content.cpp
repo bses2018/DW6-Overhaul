@@ -5,6 +5,9 @@
 // InstallPs2Content). In-game status per feature: docs/re/engine_extension.md
 // section 4 and docs/re/scenario_port.md section 8.
 //
+// The added officers (slot42.cpp) use some of these hooks too. Without the PS2 content they get only those
+// (InstallOfficerSites; docs/re/new_characters.md, section 19).
+//
 // Design, the id rules and the full patch table (VA, original bytes, risk):
 // docs/re/engine_extension.md. Every byte string below was read from
 // DW6_WIN.exe and checked by the generator (patches.py, scratch) against the
@@ -32,6 +35,7 @@
 #include <cstdio>
 #include <cstring>
 #include <initializer_list>
+#include <iterator>
 #include <mutex>
 #include <string>
 
@@ -39,6 +43,7 @@
 #include "core/hooks.h"
 #include "core/log.h"
 #include "game/game.h"
+#include "game/movesets.h"
 #include "game/sel_wheel.h"
 #include "game/slot42.h"
 #include "game/slot42_content.h"
@@ -237,6 +242,7 @@ uint16_t g_mov_end[kRows];
 
 int g_scn_file[kScenarioCount];  // virtual-file id per new scenario, -1 = none
 bool g_active = false;           // every hook is a no-op until Install finished
+bool g_officer_sites = false;    // no PS2 content, but the sites the added officers need (InstallOfficerSites)
 
 // ---------------------------------------------------------------------------
 // Side save: save_ps2.dat next to save.dat. save.dat itself is never changed
@@ -365,6 +371,16 @@ constexpr uint32_t kStselExtSize = kStselStockSize + 6 * (8 + 1024 * 1024 / 2) +
 // list with 30 rows of 48 px: stock rows 0-18, blank 19-24, new battles 25-29).
 constexpr uint32_t kStationStockSize = 18899884;
 constexpr uint32_t kStationExtSize = kStationStockSize + (8 + 1024 * 256) + (8 + 512 * 2048) + 2 * 2 * 4;
+// The same with the four picture sheets of the added officers behind it (tools/newchars/art.py): rgba8 1024x1024, DXT5
+// 1024x2048, 256x2048, 1024x2048.
+constexpr uint32_t kStationOfficersSize = kStationExtSize + 4 * 1024 * 1024 + 2 * 1024 * 2048 + 256 * 2048 + 4 * (8 + 2 * 4);
+// The horse pictures behind them (45, tools/ui/horse_cards.py); without the officers' sheets four of 4x4 hold their place.
+static_assert(kStationExtSize == 20210636 && kStationOfficersSize == 29123596);
+constexpr uint32_t kStationHorsesSize = 2048 * 1024 + (8 + 2 * 4), kStationHolders = 4 * (4 * 4 + 8 + 2 * 4);
+static_assert(kStationOfficersSize + kStationHorsesSize == 31220764 && kStationExtSize + kStationHolders + kStationHorsesSize == 22307932);
+// And the pictures of the mythic weapons behind the horses (46-48, tools/ui/mythic_cards.py).
+constexpr uint32_t kStationWeaponsSize = 2 * 2048 * 2048 + 2048 * 1024 + 3 * (8 + 2 * 4);
+constexpr uint32_t kStationMoreWeaponsSize = kStationWeaponsSize + 2048 * 1024 + (8 + 2 * 4);  // with places 60-71
 constexpr uint16_t kStationBannerTex = 39;
 constexpr uint16_t kStationBattleTex = 40;
 constexpr uint8_t kBattleListRows = 30;
@@ -384,7 +400,14 @@ bool LoosePackHasSize(const wchar_t* rel, uint32_t want) {
 }
 
 bool StselPackHasNewArt() { return LoosePackHasSize(L"mods\\ui\\stsel_e.lzp", kStselExtSize); }
-bool StationPackHasBanners() { return LoosePackHasSize(L"mods\\ui\\station_e.lzp", kStationExtSize); }
+bool StationPackHasBanners() {
+  constexpr const wchar_t* kPack = L"mods\\ui\\station_e.lzp";
+  constexpr uint32_t kHorses = kStationOfficersSize + kStationHorsesSize, kOnlyHorses = kStationExtSize + kStationHolders + kStationHorsesSize;
+  for (const uint32_t size : {kStationExtSize, kStationOfficersSize, kHorses, kOnlyHorses, kHorses + kStationWeaponsSize, kOnlyHorses + kStationWeaponsSize,
+                              kHorses + kStationMoreWeaponsSize, kOnlyHorses + kStationMoreWeaponsSize})
+    if (LoosePackHasSize(kPack, size)) return true;
+  return false;
+}
 
 // mods\bgm\BGMLink.g1l from tools/bgm/g1l.py: "_L1G0000", u32 file size, u32 header size 0xC4,
 // u32 0, u32 count 43, u32 offset[43]; every stream starts with "KOVS" and lies inside the file.
@@ -980,8 +1003,12 @@ void __cdecl ClearPre() {
   std::memcpy(g_clr.rec0, ScnRec(save, 0), kScnRecSize);
   std::memcpy(g_clr.row0, save + kSaveRows, 4);
   // FUN_0042cb60 clamps s > 0x2C to record 0: let it write the side record.
-  if (g_clr.s >= kFirstNewScenario && g_clr.s < kScenarioCount)
-    std::memcpy(ScnRec(save, 0), g_side.scn[g_clr.s].b, kScnRecSize);
+  if (g_clr.s >= kFirstNewScenario && g_clr.s < kScenarioCount) {
+    uint8_t* rec = ScnRec(save, 0);
+    std::memcpy(rec, g_side.scn[g_clr.s].b, kScnRecSize);
+    // The best time only ever gets shorter, and a new save of the game starts it at 90 minutes (+8, in frames). Ours began with 0.
+    if (!At<uint32_t>(reinterpret_cast<uintptr_t>(rec), 8)) At<uint32_t>(reinterpret_cast<uintptr_t>(rec), 8) = 324000;
+  }
 }
 
 void __cdecl ClearPost() {
@@ -1127,7 +1154,9 @@ void* __cdecl LiveToSave(void* dst, const void* src, size_t n) {  // K-STORE1-5
 }
 
 void __cdecl OnSaveWritten(int result) {  // worker thread, after FUN_00610880
-  if (!g_active || result != 0) return;
+  if (result != 0) return;
+  if (g_officer_sites) Slot42OnSaveWritten(reinterpret_cast<const uint8_t*>(kStagingSave));  // no save_ps2.dat
+  if (!g_active) return;
   AcquireSRWLockShared(&g_side_lock);
   const SideSave copy = g_staging_side;
   ReleaseSRWLockShared(&g_side_lock);
@@ -1136,7 +1165,9 @@ void __cdecl OnSaveWritten(int result) {  // worker thread, after FUN_00610880
 }
 
 void __cdecl OnSaveRead(int result) {  // worker thread, after FUN_00610830
-  if (!g_active || result != 0) return;
+  if (result != 0) return;
+  if (g_officer_sites) Slot42OnSaveRead(reinterpret_cast<uint8_t*>(kStagingSave));
+  if (!g_active) return;
   SideSave s;
   bool present = false;
   const bool ok = ReadSide(s, present);
@@ -1886,9 +1917,9 @@ __declspec(naked) void Cave_PlayerRec() {
 }
 
 void __cdecl WinCamNote(int set, int cam, uint32_t count) {
-  static volatile LONG logged[0x30][2] = {};
+  static volatile LONG logged[0x80][2] = {};
   const int used = count >= static_cast<uint32_t>(2 * cam + 2) ? 1 : 0;
-  if (set < 0 || set >= 0x30 || InterlockedCompareExchange(&logged[set][used], 1, 0) != 0) return;
+  if (set < 0 || set >= 0x80 || InterlockedCompareExchange(&logged[set][used], 1, 0) != 0) return;
   if (used)
     LOG("ps2: victory camera for motion set %d = wlview camera %d (C-WINCAM)", set, cam);
   else
@@ -1896,14 +1927,55 @@ void __cdecl WinCamNote(int set, int cam, uint32_t count) {
         count, cam, set);
 }
 
+// The cameras 28-33 follow the poses of the PS2. With a moveset set he has another pose, which ends where that of the game's own
+// file ends, so the game's own camera fits.
+void OwnCameraWithSet() {
+  for (int set = 0; set < kStockOfficers; ++set)
+    if (g_wincam_set[set] != 0xFF && ActiveMoveset(set)) {
+      g_wincam_set[set] = 0xFF;
+      LOG("ps2: motion set %d has a moveset set, so the game's own victory camera (C-WINCAM)", set);
+    }
+}
+
+struct WinCamGuests {
+  uint8_t stand_in[kGuests];
+  constexpr WinCamGuests() : stand_in{} {
+    for (int g = 0; g < kGuests; ++g) stand_in[g] = static_cast<uint8_t>(StockMotionSetOf(kGuestTable[g].stand_in));
+  }
+};
+constexpr WinCamGuests g_wincam_guests;
+// Meng Huo has a camera of his own in Empires; tools/ps3/menghuo_kit.py (CAMERA) appends it behind the six PS2 ones.
+struct WinCamOwn {
+  uint8_t cam[kGuests];
+  constexpr WinCamOwn() : cam{} {
+    for (int g = 0; g < kGuests; ++g) cam[g] = kGuestTable[g].stand_in == 17 ? 34 : 0xFF;
+  }
+};
+constexpr WinCamOwn g_wincam_own;
+enum { kGuestMotion = kFirstMotionSet, kAfterGuests = kFirstMotionSet + kGuests };  // the assembler needs enumerators
+
 // C-WINCAM 0x422EC7: EAX = motion set, flags from `cmp eax,0x30` (redone here). [esp+0xD0] = the view
 // manager (FUN_00422cf0's first stack arg after its 3 pushes and sub esp,0xC0). Takes the PS2 camera only
 // when the loaded wlview.bin holds both of its entries, so a stock wlview.bin keeps the stock cameras.
 __declspec(naked) void Cave_WinCam() {
   __asm {
-    cmp eax, 65  // Meng Huo (slot42_content.cpp): Xu Zhu's camera, he has Xu Zhu's build
-    jne stock_set
-    mov eax, 17
+    cmp eax, kGuestMotion  // the added officers (slot42_guests.h): the camera of the stand-in, who has their build
+    jb stock_set
+    cmp eax, kAfterGuests
+    jae stock_set
+    movzx ecx, byte ptr g_wincam_own[eax - kGuestMotion]
+    movzx eax, byte ptr g_wincam_guests[eax - kGuestMotion]
+    cmp ecx, 0xFF
+    je stock_set
+    mov edx, dword ptr [esp + 0xD0]
+    mov edx, dword ptr [edx + 0x2D0]  // camera/wlview.bin
+    test edx, edx
+    je stock_set
+    lea esi, [ecx * 2 + 2]
+    cmp dword ptr [edx], esi
+    jb stock_set
+    mov eax, ecx
+    jmp dword ptr [g_back_wincam]
   stock_set:
     cmp eax, 0x30
     jge zero
@@ -2206,11 +2278,11 @@ __declspec(naked) void Cave_Fl13() {  // EDX = column
   }
 }
 
-// C-NAMEDCAP: compacts the unit-type list to its named characters (<= 0x28, or 0x29 with Meng Huo; the only ones the
+// C-NAMEDCAP: compacts the unit-type list to its named characters (<= 0x28, or the added officers too; the only ones the
 // loop stores) and keeps at most the 10 the pair array holds. Identical result for <= 10.
 uint32_t __cdecl NamedCap(uint32_t* list, uint32_t n) {
   constexpr uint32_t kPairs = 10;
-  const uint32_t last = Slot42ContentActive() ? 41 : 40;
+  const uint32_t last = Slot42LastOfficer();
   uint32_t out = 0, dropped = 0;
   for (uint32_t i = 0; i < n && i < 0x1D3; ++i) {
     if (list[i] > last) continue;
@@ -2395,13 +2467,63 @@ bool DetourSite(const char* name, void* hook, void** orig) {
   return s && hooks::Detour(reinterpret_cast<void*>(s->va), hook, orig, name);
 }
 
+bool DetourSaves() {
+  return DetourSite("D-SAVEW", reinterpret_cast<void*>(&Hook_SaveWrite), &g_orig_savew) &&
+         DetourSite("D-SAVER", reinterpret_cast<void*>(&Hook_SaveRead), &g_orig_saver);
+}
+bool WriteStoreCalls() {
+  bool ok = true;
+  for (const char* n : {"K-STORE1", "K-STORE2", "K-STORE3", "K-STORE4", "K-STORE5"}) ok &= WriteCall(n, &LiveToSave);
+  return ok;
+}
+
+// What the added officers need of the sites above: save_guests.dat follows save.dat (D-SAVE*, K-STORE*), stock unit types
+// make room for them (K-SCNFILE), their victory camera (C-WINCAM), the bound of the list of named characters (C-NAMEDCAP: with
+// them it takes higher numbers), and the four checks for null they have always been played with.
+constexpr const char* kOfficerSites[] = {"D-SAVEW", "D-SAVER", "K-STORE1", "K-STORE2", "K-STORE3", "K-STORE4", "K-STORE5",
+                                         "K-SCNFILE", "C-WINCAM", "C-NAMEDCAP", "C-PLAYERREC", "C-EFFECTID", "K-MOTIONBIND", "K-SQUADSPAWN"};
+
 }  // namespace
 
 void Ps2OnNewSave(uint8_t* save) { OnNewSave(save); }
 void Ps2OnSaveLoaded(uint8_t* live) { OnSaveLoaded(live); }
 bool Ps2ContentActive() { return g_active; }
+bool Ps2MusicPackActive() { return g_active && g_bgm_port; }
 std::wstring SaveFolderFile(const wchar_t* name) { return SaveFolderPath(name); }
 uint32_t SaveCrc32(const void* data, size_t n) { return Crc32(data, n); }
+
+bool InstallOfficerSites() {
+  if (g_active || g_officer_sites) return true;
+  if (config::Get().ps2_content != 0) return false;  // its test stages, or a mismatch: some of the sites may be taken
+  bool ok = true;
+  for (const char* name : kOfficerSites) {
+    const Site* s = FindSite(name);
+    if (s && hooks::Matches(s->va, reinterpret_cast<const uint8_t*>(s->orig), s->len)) continue;
+    LOG("slot42: %s does not match", name);
+    ok = false;
+  }
+  if (!ok) return false;
+  if (!DetourSaves()) {  // they do nothing until g_officer_sites
+    LOG("slot42: a detour failed");
+    return false;
+  }
+  ok &= WriteStoreCalls();
+  ok &= WriteCall("K-SCNFILE", &Thunk_LoadScenario);
+  OwnCameraWithSet();
+  ok &= WriteJmp("C-WINCAM", &Cave_WinCam);
+  ok &= WriteJmp("C-NAMEDCAP", &Cave_NamedCap);
+  ok &= WriteJmp("C-PLAYERREC", &Cave_PlayerRec);
+  ok &= WriteJmp("C-EFFECTID", &Cave_EffectId);
+  ok &= WriteCall("K-MOTIONBIND", &Thunk_MotionBind);
+  ok &= WriteCall("K-SQUADSPAWN", &Thunk_SquadSpawn);
+  if (!ok) {
+    LOG("slot42: a write FAILED - restart with the added officers switched off");
+    return false;
+  }
+  g_officer_sites = true;
+  LOG("slot42: the added officers without the PS2 content (%zu code sites)", std::size(kOfficerSites));
+  return true;
+}
 
 void InstallPs2Content() {
   // Test stages (docs/re/engine_extension.md section 4): 0 off, 1 verify only,
@@ -2450,8 +2572,7 @@ void InstallPs2Content() {
        DetourSite("D-KCOUNT", reinterpret_cast<void*>(&Hook_KCount), &g_orig_kcount) &&
        DetourSite("D-ANYCLR", reinterpret_cast<void*>(&Hook_AnyClr), &g_orig_anyclr) &&
        DetourSite("D-FREELIST", reinterpret_cast<void*>(&Hook_FreeList), &g_orig_freelist) &&
-       DetourSite("D-SAVEW", reinterpret_cast<void*>(&Hook_SaveWrite), &g_orig_savew) &&
-       DetourSite("D-SAVER", reinterpret_cast<void*>(&Hook_SaveRead), &g_orig_saver);
+       DetourSaves();
   if (!ok) {
     LOG("ps2: a detour failed - PS2 content disabled (detours stay inert)");
     return;
@@ -2589,7 +2710,7 @@ void InstallPs2Content() {
   // Log only (Han Sui's generals, docs/re/officer_names.md 9): [Debug] ps2_diag=1.
   if (GetPrivateProfileIntW(L"Debug", L"ps2_diag", 0, (config::GameDir() + L"dw6overhaul.ini").c_str()) != 0)
     ok &= WriteCall("K-GENBIND", &Thunk_GeneralBind);
-  for (const char* n : {"K-STORE1", "K-STORE2", "K-STORE3", "K-STORE4", "K-STORE5"}) ok &= WriteCall(n, &LiveToSave);
+  ok &= WriteStoreCalls();
   ok &= WriteCall("K-SELPREV", &Thunk_SelPrev);
   ok &= WriteCall("K-SELNEXT", &Thunk_SelNext);
   ok &= WriteCall("K-SELTICK", &Thunk_SelTick);
@@ -2597,6 +2718,7 @@ void InstallPs2Content() {
   ok &= WriteCall("K-SLOTICON", &Thunk_SlotIcon);
   ok &= WriteJmp("C-PLAYERREC", &Cave_PlayerRec);
   ok &= WriteJmp("C-EFFECTID", &Cave_EffectId);
+  OwnCameraWithSet();
   ok &= WriteJmp("C-WINCAM", &Cave_WinCam);
   ok &= WriteJmp("C-NAMEDCAP", &Cave_NamedCap);
   {

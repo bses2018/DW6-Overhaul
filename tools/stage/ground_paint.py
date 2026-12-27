@@ -14,10 +14,12 @@ Model (ps2_maps.md §13): the PC painting of a shared map follows its PS2 look. 
 per PC cell (STEP code 1144+dn, briefing ground texture 948+dn part 0 colour) and its own PC blend maps. A
 bucket regressor (STEP code x PS2 blocked flag x PS2 relief bin x briefing colour, 512 -> 64 -> 1 colour bins,
 then the code alone, then global) learns
-the mean of the 16 blend-map channels (4 maps x RGBA; layer L = map L // 3, channel L % 3) per bucket on the donor,
+the mean weight of every layer (map L // 3, channel L % 3: its share within the map x the map's alpha) per bucket on the donor,
 and predicts them for the new map's cells from the new map's own PS2 features. The donor's layer textures stay
 (same 12 layers, same SDFX / SDFB / SDFM), so only the blend maps, SDFC bits, SDFT and the low bake change.
   blend maps   DXT3 (G1T format 7) 1024^2, 9 mips, 2 texels per cell from texel 0, rows = +z (ps2_maps.md §8.2)
+               The engine adds up colour x alpha of all maps, so the weights of a texel must add up to 1 (sm5mod_ps3maps.md §11):
+               blend_images() writes them that way.  Until 2026-12-26 they did not, and near ground was 1.2-2 times too dark.
   SDFC bits    bit L where layer L has weight >= WMIN in the cell's 4 x 4 texel footprint (the stock rule, 97.5%)
   SDFT         the layers with a bit in the patch, in the donor's global order (mean rank over its SDFT records)
   low bake     stageNNlow.g1t, DXT5 2048^2 over the whole map (u = x / W, v = z / H, not flipped: the flipped fit is
@@ -88,26 +90,64 @@ def _un565(v):
     return (r << 3 | r >> 2, g << 2 | g >> 4, b << 3 | b >> 2)
 
 
-def _colour_block(cols):
-    """Fast DXT colour block (4-colour mode): bounding-box endpoints, nearest palette entry."""
-    lo = [min(c[k] for c in cols) for k in range(3)]
-    hi = [max(c[k] for c in cols) for k in range(3)]
-    v0, v1 = _565(*hi), _565(*lo)
+def _fit(cols, w, e0, e1):
+    """-> (weighted error, v0, v1, index of every texel) for these two end colours"""
+    v0, v1 = _565(*e0), _565(*e1)
     if v0 < v1:
         v0, v1 = v1, v0
-    if v0 == v1:
-        return struct.pack('<HHI', v0, v1, 0)
     p0, p1 = _un565(v0), _un565(v1)
     pal = [p0, p1, tuple((2 * a + b) // 3 for a, b in zip(p0, p1)), tuple((a + 2 * b) // 3 for a, b in zip(p0, p1))]
-    bits = 0
-    for i, c in enumerate(cols):
+    if v0 == v1:
+        pal = pal[:1]
+    total, idx = 0, []
+    for c, f in zip(cols, w):
         best, bi = 1 << 30, 0
         for j, p in enumerate(pal):
             dd = (c[0] - p[0]) ** 2 + (c[1] - p[1]) ** 2 + (c[2] - p[2]) ** 2
             if dd < best:
                 best, bi = dd, j
-        bits |= bi << (2 * i)
-    return struct.pack('<HHI', v0, v1, bits)
+        total += best * f
+        idx.append(bi)
+    return total, v0, v1, idx
+
+
+def _colour_block(cols, w=None):
+    """DXT colour block (4-colour mode).  The end colours are corners of the bounding box: the two between which the colours
+    really run.  In a blend map one channel falls where another rises, so lowest to highest would be the wrong diagonal.
+    With weights (the alpha of a blend map) the end colours are fitted once more by least squares."""
+    lo = [min(c[k] for c in cols) for k in range(3)]
+    hi = [max(c[k] for c in cols) for k in range(3)]
+    if lo == hi:
+        v = _565(*hi)
+        return struct.pack('<HHI', v, v, 0)
+    m = max(range(3), key=lambda k: hi[k] - lo[k])
+    mid = [sum(c[k] for c in cols) / 16 for k in range(3)]
+    for k in range(3):
+        if k != m and sum((c[k] - mid[k]) * (c[m] - mid[m]) for c in cols) < 0:
+            lo[k], hi[k] = hi[k], lo[k]
+    best = _fit(cols, w or [1] * 16, hi, lo)
+    for _ in range(3 if w else 0):
+        if not best[0]:
+            break
+        aa = ab = bb = 0.0
+        ac, bc = [0.0] * 3, [0.0] * 3
+        for c, f, i in zip(cols, w, best[3]):
+            t = (1.0, 0.0, 2 / 3, 1 / 3)[i]
+            aa, ab, bb = aa + f * t * t, ab + f * t * (1 - t), bb + f * (1 - t) ** 2
+            for k in range(3):
+                ac[k] += f * t * c[k]
+                bc[k] += f * (1 - t) * c[k]
+        det = aa * bb - ab * ab
+        if abs(det) < 1e-6:
+            break
+        e0 = [min(255, max(0, int((bb * u - ab * v) / det + .5))) for u, v in zip(ac, bc)]
+        e1 = [min(255, max(0, int((aa * v - ab * u) / det + .5))) for u, v in zip(ac, bc)]
+        new = _fit(cols, w, e0, e1)
+        if new[0] >= best[0]:
+            break
+        best = new
+    _, v0, v1, idx = best
+    return struct.pack('<HHI', v0, v1, sum(i << 2 * k for k, i in enumerate(idx)))
 
 
 def _alpha5(al):
@@ -137,7 +177,7 @@ def encode(fmt, w, h, px):
                     a = bytearray(8)
                     for i, v in enumerate(al):
                         a[i // 2] |= ((v * 15 + 127) // 255) << (4 * (i & 1))
-                    e = bytes(a) + _colour_block(cols)
+                    e = bytes(a) + _colour_block(cols, [max(8, v) for v in al])
                 else:
                     e = _alpha5(al) + _colour_block(cols)
                 if len(cache) < 200000:
@@ -164,14 +204,59 @@ def mips(w, h, px, n):
 
 # ---------------------------------------------------------------- donor data
 def donor_blend(dn):
-    """-> (g1t bytes, entries, [blend map RGBA bytearrays], layer count)"""
+    """-> (g1t bytes, entries, [weights() of each blend map], layer count)"""
     d = open(os.path.join(PC_GROUND, 'stage%02d.g1t' % dn), 'rb').read()
     ents = g1t_entries(d)
     bl = [e for e in ents if e[1] == 7]
     s = sdf.load(sdf.stock_path(dn))
     n = len(s.layers)
     assert len(bl) == (n + 2) // 3 and len(ents) == n + len(bl), (dn, len(ents), len(bl), n)
-    return d, ents, [dxt3_decode(e[2], e[3], d[e[5]:e[5] + e[2] * e[3]]) for e in bl], n
+    return d, ents, [weights(dxt3_decode(e[2], e[3], d[e[5]:e[5] + e[2] * e[3]])) for e in bl], n
+
+
+def weights(px):
+    """A blend map with each colour times its alpha: what the engine gives the three layers."""
+    out = bytearray(px)
+    a = px[3::4]
+    for c in range(3):
+        out[c::4] = bytes((u * v + 127) // 255 for u, v in zip(px[c::4], a))
+    return out
+
+
+def blend_images(share, n, w, h, size):
+    """Shares of the n layers (lists of w x h numbers, together 1) -> blend maps by DW6's rule, RGBA size x size: colour = share
+    within the map, alpha = share of the map in steps of 1/15, all alphas of a texel together 1."""
+    maps = [bytearray(size * size * 4) for _ in range((n + 2) // 3)]
+    groups = [[(c, share[3 * m + c]) for c in range(3) if 3 * m + c < n] for m in range(len(maps))]
+    for y in range(size):
+        for x in range(size):
+            i, o = min(y, h - 1) * w + min(x, w - 1), 4 * (y * size + x)       # outside the map: its edge
+            part = [sum(t[i] for _, t in g) for g in groups]
+            step = [int(15 * p + 1e-9) for p in part]
+            for m in sorted(range(len(maps)), key=lambda m: step[m] - 15 * part[m])[:15 - sum(step)]:
+                step[m] += 1
+            for px, g, p, a in zip(maps, groups, part, step):
+                if a:
+                    for c, t in g:
+                        px[o + c] = int(255 * t[i] / p + 0.5)
+                    px[o + 3] = 17 * a
+    # Colours run on a little where the share of a map ends (alpha 0), or the filter would draw dark borders there.
+    for px in maps:
+        have = {i for i in range(size * size) if px[4 * i + 3]}
+        ring = have
+        for _ in range(3):
+            near = collections.defaultdict(list)
+            for i in ring:
+                x = i % size
+                for j, ok in ((i - 1, x), (i + 1, x < size - 1), (i - size, i >= size), (i + size, i < size * (size - 1))):
+                    if ok and j not in have:
+                        near[j].append(i)
+            for j, src in near.items():
+                for c in range(3):
+                    px[4 * j + c] = sum(px[4 * i + c] for i in src) // len(src)
+            ring = set(near)
+            have = have | ring
+    return maps
 
 
 def cell_targets(blend, tw, W, H):
@@ -280,30 +365,29 @@ def paint(k, dn, cx, cz, pv, rgba=None):
         stats['bucket level %d' % lvl] += 1
         vals.append(v)
     vals = smooth(cx, cz, vals)
-    # texel images: cells -> 2 texels each (bilinear between cell centres), outside the map = the edge value
-    nb = len(blend)
-    imgs = [bytearray(tw * tw * 4) for _ in range(nb)]
-    TWc = min(tw, 2 * cx)
-    THc = min(tw, 2 * cz)
-    for ty in range(tw):
-        fz = min(cz - 1.0, max(0.0, (min(ty, THc - 1) + 0.5) / 2.0 - 0.5))
+    # texel images: cells -> 2 texels each (bilinear between cell centres)
+    w, h = min(tw, 2 * cx), min(tw, 2 * cz)
+    place = [4 * (L // 3) + L % 3 for L in range(n)]
+    share = [[0.0] * (w * h) for _ in range(n)]
+    for ty in range(h):
+        fz = min(cz - 1.0, max(0.0, (ty + 0.5) / 2.0 - 0.5))
         z0 = int(fz)
         z1 = min(cz - 1, z0 + 1)
         tz = fz - z0
-        for tx in range(tw):
-            fx = min(cx - 1.0, max(0.0, (min(tx, TWc - 1) + 0.5) / 2.0 - 0.5))
+        for tx in range(w):
+            fx = min(cx - 1.0, max(0.0, (tx + 0.5) / 2.0 - 0.5))
             x0 = int(fx)
             x1 = min(cx - 1, x0 + 1)
             t = fx - x0
             a, b, c, e = vals[z0 * cx + x0], vals[z0 * cx + x1], vals[z1 * cx + x0], vals[z1 * cx + x1]
-            o = 4 * (ty * tw + tx)
-            for m in range(nb):
-                for ch in range(4):
-                    j = 4 * m + ch
-                    v = (a[j] * (1 - t) + b[j] * t) * (1 - tz) + (c[j] * (1 - t) + e[j] * t) * tz
-                    if ch < 3 and v < WMIN:
-                        v = 0
-                    imgs[m][o + ch] = max(0, min(255, int(round(v))))
+            v = [(a[j] * (1 - t) + b[j] * t) * (1 - tz) + (c[j] * (1 - t) + e[j] * t) * tz for j in place]
+            most = max(v)
+            v = [u if u >= WMIN or u == most else 0.0 for u in v]
+            f = sum(v) or 1.0
+            for L, u in enumerate(v):
+                if u:
+                    share[L][ty * w + tx] = u / f
+    imgs = blend_images(share, n, w, h, tw)
     # SDFC layer bits (4 x 4 texel footprint) and SDFT
     bits = [0] * (cx * cz)
     for z in range(cz):
@@ -316,7 +400,7 @@ def paint(k, dn, cx, cz, pv, rgba=None):
                 for ty in range(max(0, 2 * z - 1), min(tw, 2 * z + 3)):
                     row = 4 * ty * tw
                     for tx in range(max(0, 2 * x - 1), min(tw, 2 * x + 3)):
-                        if px[row + 4 * tx + ch]:
+                        if px[row + 4 * tx + ch] > 8 and px[row + 4 * tx + 3]:
                             hit = True
                             break
                     if hit:
@@ -355,7 +439,7 @@ def paint(k, dn, cx, cz, pv, rgba=None):
     # flat-colour bake_low() below made the distant ground of maps 24-28 a wash)
     g2 = bytes(g)
     e2 = g1t_entries(g2)
-    dec = [dxt3_decode(e[2], e[3], g2[e[5]:e[5] + e[2] * e[3]]) for e in e2[n:]]
+    dec = [weights(dxt3_decode(e[2], e[3], g2[e[5]:e[5] + e[2] * e[3]])) for e in e2[n:]]
     low = bake_low_detail(dn, g2, e2, n, dec, e2[n][2], cx, cz, stats=stats)
     return dict(cells_bits=bits, patch_layers=patch_layers, g1t=bytes(g), low=low, stats=stats, imgs=imgs, tw=tw,
                 vals=vals, n=n)
@@ -621,7 +705,7 @@ def fit_low_detail(dn, crops=8, size=32):
 
 
 def bake_low_detail(dn, d, ents, n, blend, tw, cx, cz, fit=None, stats=None):
-    """-> stageNNlow.g1t bytes for a map whose blend maps are `blend` (decoded RGBA, the ones written to its
+    """-> stageNNlow.g1t bytes for a map whose blend maps are `blend` (weights(), of the ones written to its
     stageNN.g1t) over cx x cz cells, with donor dn's layers and low-bake header."""
     fit = fit or fit_low_detail(dn)
     if stats is not None:
@@ -663,7 +747,7 @@ def rebake_low(k):
     g = open(os.path.join(OUT_DIR, 'stage%02d.g1t' % nn), 'rb').read()
     ents = g1t_entries(g)
     assert g[:ents[n][0]] == d0[:ents0[n][0]], 'stage%02d.g1t layers differ from donor %d' % (nn, dn)
-    blend = [dxt3_decode(e[2], e[3], g[e[5]:e[5] + e[2] * e[3]]) for e in ents[n:]]
+    blend = [weights(dxt3_decode(e[2], e[3], g[e[5]:e[5] + e[2] * e[3]])) for e in ents[n:]]
     stats = {}
     low = bake_low_detail(dn, g, ents, n, blend, ents[n][2], cx, cz, stats=stats)
     p = os.path.join(OUT_DIR, 'stage%02dlow.g1t' % nn)
@@ -725,12 +809,11 @@ def composite(W, H, getw, cols, n):
     for i in range(W * H):
         w_ = getw(i)
         acc = [0.0, 0.0, 0.0]
-        for L in range(n):   # stacked passes in layer order, each over the last with its weight
-            a = w_[L] / 255.0
-            acc = [acc[c] * (1 - a) + cols[L][c] * a for c in range(3)]
+        for L in range(n):
+            acc = [acc[c] + cols[L][c] * w_[L] / 255.0 for c in range(3)]
         z, x = divmod(i, W)
         o = 4 * ((H - 1 - z) * W + x)   # north up
-        px[o:o + 4] = bytes(int(v) for v in acc) + b'\xff'
+        px[o:o + 4] = bytes(min(255, int(v)) for v in acc) + b'\xff'
     return px
 
 
@@ -750,7 +833,7 @@ def preview(k):
                     composite(cx, cz, lambda i: [old[i][4 * (L // 3) + L % 3] for L in range(n)], cols, n))
     g = open(os.path.join(OUT_DIR, 'stage%02d.g1t' % nn), 'rb').read()
     ne = g1t_entries(g)
-    nb = [dxt3_decode(e[2], e[3], g[e[5]:e[5] + e[2] * e[3]]) for e in ne[n:]]
+    nb = [weights(dxt3_decode(e[2], e[3], g[e[5]:e[5] + e[2] * e[3]])) for e in ne[n:]]
     new = cell_targets(nb, tw, cx, cz)
     pngio.write_png(os.path.join(pdir, 'stage%02d_painted.png' % nn), cx, cz,
                     composite(cx, cz, lambda i: [new[i][4 * (L // 3) + L % 3] for L in range(n)], cols, n))

@@ -45,10 +45,14 @@ File classes (tools/manifest.tsv, written by tools/build_manifest.py):
                 presence and size reported; not reproducible bit for bit across GPUs/drivers
     copy        straight copy from a disc (360 movies): size must match
 
-The components mod_effects and mod_menghuo (the installer's Mods tab, tools/manager/mgr_mods.py) are not part of a
+The components mod_* (the added officers and the effects of tools/manager/mgr_mods.py) are not part of a
 normal build and have no rows in the manifest: their outputs depend on what else is installed. They read the
-tables they change from --mod-base, a folder laid out like mods\\ with the files as they are without the mod, and
-hi-res textures from --mod-textures. --out must be a folder of its own, not the game's mods folder.
+tables and menu sheets they change from --mod-base, a folder laid out like mods\\ with the files as they are without the
+mod, and hi-res textures from --mod-textures. --out must be a folder of its own, not the game's mods folder.
+The components look_* (outfits from other games) have no rows either: their files follow the converters.
+
+A converter that runs long can print lines "@@ <done>/<all> <what>": they are passed on as "[part] <step> <done>/<all>
+<what>" while it runs. Its lines "NOTE: ..." (what the player does not get, and why) are printed when the step ends.
 Standard library only.
 """
 import argparse
@@ -56,6 +60,7 @@ import fnmatch
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -63,6 +68,7 @@ import threading
 import time
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 
+GAMES = ('dw8', 'wo3u', 'woz', 'wo2', 'strikeforce')     # options of their own name; only outfits and added officers read them
 TOOLS = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(TOOLS)
 MANIFEST = os.path.join(TOOLS, 'manifest.tsv')
@@ -107,14 +113,21 @@ CLASS_RULES = [
     ('textures/*', 'gpu'), ('renbu_aura/*', 'hash'),
     ('sound/voice/voice.bin', 'encoder'), ('sound/voice_jp/voice.bin', 'encoder'),
     ('sound/voice/voiceidx.bin', 'encoder'), ('sound/voice_jp/voiceidx.bin', 'encoder'),
-    ('sound/se_jp/*', 'encoder'),
-    ('bgm/BGMLink.g1l', 'encoder'),
+    ('sound/se_jp/*', 'encoder'), ('sound/se/*', 'encoder'),
+    ('bgm/*.g1l', 'encoder'),
     ('ps2/ui/battle/btl*_e.lzp', 'gpu'), ('ui/camp_e.lzp', 'gpu'), ('ui/chara/*', 'gpu'),
     ('ui/narration/chara*.lzp', 'gpu'), ('ui/stsel_e.lzp', 'gpu'), ('ps2/stage/briefing/*-BriefingGround.g1t', 'gpu'),
     ('ui/battle/btl*_e.lzp', 'hash-fonts'), ('ui/station_e.lzp', 'hash-fonts'), ('ui/snsel_e.lzp', 'hash-fonts'), ('ui/narration/narration_e.lzp', 'hash-fonts'),
     ('ui/name_e.lzp', 'hash-fonts'),
 ]
 
+
+# outfits from other games: look -> the games it can come from, the first one given is taken; their numbers 3-8 in this
+# order (tools/outfits/make_looks.py)
+LOOKS = {'dw3': ('wo3u', 'dw8'), 'dw4': ('wo3u', 'dw8'), 'dw5': ('wo3u', 'dw8'), 'dw7': ('wo3u', 'dw8'), 'dw8': ('dw8',),
+         'evolved': ('wo3u', 'strikeforce')}
+# the large picture of Diao Chan's evolved outfit (tools/outfits/diaochan_evolved.py): the name is made from her texture
+DIAO_CHAN = 'textures/c6a960b3_dxt5_512x1024.dds'
 
 SIDE_BANNERS = (2, 5, 6, 9, 10, 16, 18)     # stock battles with a PS2 scenario (SIDES in tools/ui/battle_banners.py)
 
@@ -129,8 +142,10 @@ def file_class(rel):
 class Step:
     """One pipeline step.
     cmds:    list of commands; a command is (script under tools/, [args]) or ('@func', name) for a built-in.
-             Args may use {work} {pc} {ps2} {x360} {jp} {jp_ps2} {empires} {mod_base} {mod_textures} {ffmpeg} {out} {py}.
-    needs:   user inputs/tools the step requires (pc, ps2, x360, jp, jp_ps2, empires, mod_base, ffmpeg, bash, gpu, fonts).
+             Args may use {work} {pc} {ps2} {x360} {jp} {jp_ps2} {empires} {dw8} {wo3u} {woz} {wo2} {strikeforce}
+             {mod_base} {mod_textures} {ffmpeg} {out} {py}. A tuple of args is left out when an input it names is not given.
+    needs:   user inputs/tools the step requires (pc, ps2, x360, jp, jp_ps2, empires, dw8, wo3u, woz, wo2, strikeforce,
+             mod_base, ffmpeg, bash, gpu, fonts). 'wo3u|dw8': one of the two is enough.
     deps:    step ids that must run first.
     install: [(source under WORK, destination under --out)]; a source ending in '/' copies the whole tree.
     same:    [(file under WORK, file under --out)] that must be byte-identical for the step to count as up to date
@@ -191,9 +206,30 @@ def steps():
              needs=['jp_ps2'], outs=['extracted/ps2_jp/LINKSE.BIN'],
              note='LINKSE.IDX/.BIN of the Japanese PS2 disc (16 MB; on both discs, the same file)'))
     add(Step('base.pc_mods', 'base', [('linkdata/linkdata.py', ['extract', '--pc', '{pc}', '-o', '{work}/extracted/pc',
-                                                              '--ids', '1,2,4-160,1191-1300,1539-1570'])],
-             needs=['pc'], outs=['extracted/pc/action/unit/motion/BulletData.bin'],
-             note='280 MB: the stock files the character mods read; the same bytes base.pc writes'))
+                                                              '--ids', '1,2,4-160,1191-1307,1539-1570'])],
+             needs=['pc'], outs=['extracted/pc/action/unit/motion/BulletData.bin', 'extracted/pc/action/unit/motion/PtnMotion09.bin'],
+             note='310 MB: the stock files the character mods read, with all motion files (the officers without a full set of their '
+             'own take the rest from PtnMotion00-09); the same bytes base.pc writes'))
+    add(Step('base.pc_bodies', 'base', [('linkdata/linkdata.py', ['extract', '--pc', '{pc}', '-o', '{work}/extracted/pc',
+                                                                '--ids', '934-974'])],
+             needs=['pc'], outs=['extracted/pc/action/unit/model/N40_Getsuei.g1m'],
+             note='the bodies of the 41 officers, for outfits and characters of other games; the same bytes base.pc writes'))
+    add(Step('base.pc_diaochan', 'base', [('linkdata/linkdata.py', ['extract', '--pc', '{pc}', '-o', '{work}/extracted/pc',
+                                                                  '--ids', '1036'])],
+             needs=['pc'], outs=['extracted/pc/action/unit/model/P15_Chousen_A.g1t'],
+             note='the texture Diao Chan\'s evolved outfit is painted on; the same bytes base.pc writes'))
+    add(Step('base.pc_weapons', 'base', [('linkdata/linkdata.py', ['extract', '--pc', '{pc}', '-o', '{work}/extracted/pc',
+                                                                 '--ids', '1308-1523'])],
+             needs=['pc'], outs=['extracted/pc/action/weapon/model/W030_Chouun0.g1m', 'extracted/pc/action/weapon/model/W182_Shibai2.g1t'],
+             note='the weapon models of the game, for the looks of the mythic weapons; the same bytes base.pc writes'))
+    add(Step('base.pc_horse', 'base', [('linkdata/linkdata.py', ['extract', '--pc', '{pc}', '-o', '{work}/extracted/pc',
+                                                               '--ids', '998'])],
+             needs=['pc'], outs=['extracted/pc/action/unit/model/H64_Horse5.g1m'],
+             note='the Red Hare King, for the Demonic Red Hare and Matsukaze; the same bytes base.pc writes'))
+    add(Step('base.ps2_jieting', 'base', [('linkdata/linkdata.py', ['extract', '--ps2', '{ps2}', '-o', '{work}/extracted/ps2',
+                                                                    '--ids', '975'])],
+             needs=['ps2'], outs=['extracted/ps2/0975.bin'],
+             note='the map picture of Jie Ting, for the colours of its ground from Orochi 3; the same bytes base.ps2 writes'))
     # --- PS2 maps 24-28 (ps2_maps.md §16.8 order; the docs' older §9.1/§13.1 order put layout first) ----------
     base = ['base.pc', 'base.ps2']
     # the terrain reads the objects-only layout of OBJ_K (sdf_compile.objects_dir: the floors its rail pins stay
@@ -207,12 +243,12 @@ def steps():
              '(stage_layout --objects, ~40 s each), side by side. Cold build of 2026-12-21: the five SDFs byte-identical '
              'to the installed ones' % ', '.join(map(str, OBJ_K))))
     add(Step('maps.layout', 'maps', [('stage/stage_layout.py', [str(k) for k in NEW_K])] +
-             [('stage/stage_items.py', ['fix', str(k)]) for k in NEW_K], deps=['maps.sdf'],
+             [(t, ['fix', str(k)]) for t in ('stage/stage_items.py', 'stage/stage_walls.py') for k in NEW_K], deps=['maps.sdf'],
              outs=[P('stage_maps', 'ps2_%02d' % k, 'S%02d-Opl2.bin' % (k + 1)) for k in NEW_K],
              status='verified', note='verified from the installed SDFs with the warm stage_maps/cache (44 files byte-identical); '
              'reads stage/sdf (the set-piece boulders) and the PS2 heights (water). stage_items fix: the pot / crate sec4 '
              'types (ps2_maps.md 23), which were patched into the installed Opl2s and missing from a cold build until '
-             '2026-12-21'))
+             '2026-12-21. stage_walls fix: the player-only walls at the troop entrances and He Bei\'s ramp (ps2_maps.md 28)'))
     add(Step('maps.water', 'maps', [('stage/stage_water.py', ['build', '25'])], deps=['maps.layout'],
              outs=[P('stage_maps', 'ps2_25', 'S26-FloodRise.bin')], status='verified', note='verified after maps.layout'))
     add(Step('maps.cells', 'maps', [('stage/stage_cells.py', ['build'])], deps=['maps.water'],
@@ -225,12 +261,11 @@ def steps():
              outs=[P('stage_maps', 'ps2_%02d' % k, 'mm%02d.lzp' % (k + 1)) for k in NEW_K],
              status='verified', note='verified from the installed upstream files; also writes the glyph table the DLL is '
              'compiled with, which must equal src/game/ps2maps_glyphs.inc (it does)'))
-    add(Step('maps.brief_art', 'maps', [('stage/briefing.py', ['export-ground']), ('@func', 'manual_brief_gpu')],
-             deps=base, needs=['gpu'], status='manual',
+    add(Step('maps.brief_art', 'maps', [('stage/briefing.py', ['export-ground']), ('@func', 'brief_gpu')],
+             deps=base, needs=['gpu'], status='gpu',
              outs=['extracted/upscale/ps2art/brief/up/g%02d.png' % k for k in NEW_K],
-             note='GAP: Real-ESRGAN x4 of brief/in/gKK.png -> brief/up/gKK.png was run by hand; without the PNGs, or when '
-             'they fail the PSNR check (the 2026-12-19 set does: malformed inputs, ps2_maps.md 10.6), briefing.py falls '
-             'back to Lanczos (BriefingGround.g1t differs: class gpu)'))
+             note='Real-ESRGAN x4 of brief/in/gKK.png -> brief/up/gKK.png, five pictures of 256 x 256. Without them, or when '
+             'they fail the PSNR check, briefing.py falls back to Lanczos (BriefingGround.g1t differs: class gpu)'))
     add(Step('maps.briefing', 'maps', [('stage/briefing.py', ['build'])], deps=['maps.sdf'],
              outs=[P('stage_maps', 'ps2_%02d' % k, 'S%02d-HeightMap.bin' % (k + 1)) for k in NEW_K], status='verified',
              note='verified from the installed SDFs: the 20 Base/Ground .bin and HeightMap files (S26 = the ps2_25 build, the '
@@ -239,20 +274,20 @@ def steps():
              outs=['extracted/port/sndstg/sndstg22.bin'],
              note='GAP closed here: the 32-byte file was hand-written; byte-identical to the installed one'))
     # --- scenarios and common tables -------------------------------------------------------------------------
-    add(Step('scn.new_maps', 'scenario', [('scenario/ps2_to_pc.py', ['--new-maps'])], deps=['maps.logic'],
+    add(Step('scn.new_maps', 'scenario', [('scenario/ps2_to_pc.py', ['--new-maps'])], deps=['maps.logic', 'base.ps2_disc'],
              outs=[P('scenario', 'ps2_%02d_as_pc%02d.bin' % (n, n + 1)) for n in NEW_SCN], status='verified',
              note='verified after maps.logic from the installed upstream files; needs stage_maps/ps2_KK/S##-Act.bin from maps.logic, or fix_act_waits silently writes old bytes'))
-    add(Step('scn.seven', 'scenario', [('scenario/ps2_to_pc.py', ['--all-seven'])], deps=base,
+    add(Step('scn.seven', 'scenario', [('scenario/ps2_to_pc.py', ['--all-seven'])], deps=base + ['base.ps2_disc'],
              outs=[P('scenario', 'ps2_%02d_as_pc%02d.bin' % (n, s)) for n, s in SEVEN.items()], status='verified',
              note='GAP closed here: these were hand-copied to mods\\ps2\\scenario\\{n+1}sn_e.bin'))
-    add(Step('scn.merge03', 'scenario', [('scenario/merge_char_events.py', ['merge', '3'])], deps=base,
+    add(Step('scn.merge03', 'scenario', [('scenario/merge_char_events.py', ['merge', '3'])], deps=base + ['base.ps2_disc'],
              outs=[P('scenario', 'merge_03.bin')], status='verified'))
-    add(Step('scn.unittype', 'scenario', [('scenario/ps2_units.py', ['looks'])], deps=base,
+    add(Step('scn.unittype', 'scenario', [('scenario/ps2_units.py', ['looks'])], deps=base + ['base.ps2_disc'],
              outs=[P('officers_fix', 'unittype.bin')], status='verified',
              note='"looks" (names + Han Sui\'s generals\' PS2 looks, officer_names.md 9; installed 2026-12-21, md5 '
              'd1df8786), not "names" (until 2026-12-21) or "build"'))
     # --- text and UI -------------------------------------------------------------------------------------------
-    add(Step('text.story', 'text', [('text/build_story_text.py', [])], deps=base,
+    add(Step('text.story', 'text', [('text/build_story_text.py', [])], deps=base + ['base.ps2_disc'],
              outs=[P('text_mods', 'mods', 'ui', n) for n in ('stsel_e.mes', 'snsel_e.mes', 'narration_e.mes', 'loading_e.mes')],
              status='verified'))
     add(Step('ui.viewdata', 'ui', [('ui/battle_banners.py', ['view'])], deps=['maps.sdf'], outs=[P('common', 'viewdata.bin')],
@@ -323,7 +358,14 @@ def steps():
     # --- audio --------------------------------------------------------------------------------------------------
     add(Step('voice', 'voice', [('audio/voice_port.py', ['build', '--ffmpeg', '{ffmpeg}'])], deps=base + ['base.ps2_disc'],
              needs=['ffmpeg'], outs=[P('audio', 'mods', 'sound', 'voice', 'voice.bin')],
-             note='clips 0-4015 are byte copies; the PS2 tail is a bitexact Vorbis encode (same ffmpeg build -> same bytes)'))
+             note='clips 0-4015 are byte copies but for the 74 lines recorded again for the PS2; those and the PS2 tail '
+             'are a bitexact Vorbis encode (same ffmpeg build -> same bytes)'))
+    add(Step('voice.again', 'voice', [('audio/voice_port.py', ['text']),
+                                      ('audio/se_port.py', ['english', '--pc-se', '{work}/extracted/pc/sound/se', '--us', '{work}/extracted/ps2_disc',
+                                                            '--ffmpeg', '{ffmpeg}', '--out', '{work}/' + P('audio')])],
+             deps=base + ['base.ps2_disc'], needs=['ffmpeg'],
+             outs=[P('audio', 'mods', 'common', 'message_e.bin'), P('audio', 'mods', 'sound', 'se', 'se.bin')],
+             note='what belongs to the lines recorded again (Ma Chao, Taishi Ci, Yue Ying): their words, and 16 English shouts'))
     jp_idx = 'mods/sound/voice_jp/voiceidx.bin'
     add(Step('voice_jp', 'voice_jp', [('audio/voice_port.py', ['jpbank'])], deps=['voice', 'base.jp'], needs=['jp'],
              outs=[P('audio', 'mods', 'sound', 'voice_jp', 'voice.bin')],
@@ -379,6 +421,9 @@ def steps():
     add(Step('bgm', 'bgm', [('bgm/ps2bgm.py', ['wav', '40', '41', '42']), ('bgm/g1l.py', ['build', '--ffmpeg', '{ffmpeg}'])],
              deps=['base.ps2_disc'], needs=['pc', 'ffmpeg'], outs=[P('bgm', 'BGMLink.g1l')],
              note='reads the stock bgm/BGMLink.g1l from the game folder'))
+    add(Step('bgm.orochi3', 'bgm_orochi3', [('bgm/wo3u_bgm.py', ['build', '{wo3u}', '--ffmpeg', '{ffmpeg}', '--out', '{work}/' + P('bgm', 'orochi3.g1l')])],
+             needs=['pc', 'wo3u', 'ffmpeg'], outs=[P('bgm', 'orochi3.g1l')], install=[(P('bgm', 'orochi3.g1l'), 'bgm/orochi3.g1l')],
+             note='music of Warriors Orochi 3 Ultimate for the music menu; reads the stock bgm/BGMLink.g1l to leave out what both games have'))
     # --- movies ---------------------------------------------------------------------------------------------------
     add(Step('movies.x360', 'movies_x360', [('x360/extract_movies.py', ['{x360}', '{pc}', '--out', '{out}/movie'])],
              needs=['x360', 'pc'], note='movies 000-191, straight copy (writes --out\\movie directly)'))
@@ -402,7 +447,7 @@ def steps():
         tex += [('upscale/upscale.py', ['export', '--cat', c]), ('@func', 'run_gpu:' + c),
                 ('upscale/upscale.py', ['import', '--cat', c])]
     tex += [('upscale/upscale.py', ['aura']), ('upscale/upscale.py', ['check'])]
-    add(Step('textures', 'textures', tex, deps=['maps.layout', 'maps.minimap', 'maps.briefing', 'ui.names', 'ui.station', 'ui.art', 'moveset'], needs=['gpu'], status='gpu',
+    add(Step('textures', 'textures', tex, deps=['maps.layout', 'maps.minimap', 'maps.brief_art', 'maps.briefing', 'ui.names', 'ui.station', 'ui.art', 'moveset'], needs=['gpu'], status='gpu',
              install=[('extracted/upscale/out/textures/', 'textures/'), ('extracted/upscale/out/renbu_aura/', 'renbu_aura/')],
              note='inventory reads the installed port banks from --out, so maps/ui/moveset must be installed first; '
              'or take textures\\ from the download pack. Then rerun ui.officer for textures/9871ba54'))
@@ -419,8 +464,61 @@ def steps():
             ('skills', 'ps3/menghuo_skills.py', [pc], []),
             ('voice', 'ps3/menghuo_voice.py', [emp, pc, '{ffmpeg}'], ['empires', 'ffmpeg'])):
         o = P('guests', 'menghuo', sid)
-        add(Step('menghuo.' + sid, 'mod_menghuo', [(script, args + ['{work}/' + o])], needs=['pc', 'mod_base'] + need,
+        gold = [('ui/mythic_cards.py', ['--textures', '{mod_textures}', '--only', '41', '--wall', '{work}/extracted/mythic_wall.json', pc, '{work}/' + o, '{work}/' + o])] if sid == 'art' else []
+        add(Step('menghuo.' + sid, 'mod_menghuo', [(script, args + ['{work}/' + o])] + gold, needs=['pc', 'mod_base'] + need,
                  deps=['base.pc_mods'], install=[(o + '/', '')]))
+    o = P('guests', 'menghuo', 'looks')
+    add(Step('menghuo.looks', 'mod_menghuo',
+             [('outfits/make_looks.py', ['guest', 'menghuo', '{work}/' + P('guests', 'menghuo', 'kit') + '/guests/menghuo/body.g1m',
+                                         '{work}/' + o, ('--wo3u', '{wo3u}')])],
+             needs=['pc', 'mod_base', 'empires'], deps=['menghuo.kit'], install=[(o + '/', '')],
+             note='his outfits from Warriors Orochi 3 Ultimate; without that game this step writes nothing'))
+    # The added officers and the moveset sets of tools/newchars/officers.json: officer.py knows what each part does without a game
+    games = [('--dw8', '{dw8}'), ('--wo3u', '{wo3u}'), ('--woz', '{woz}'), ('--wo2', '{wo2}')]
+    table = added_officers()
+    for row in table['officers'] + table['sets']:
+        key = row['id']
+        for part in ['set'] if 'set' in row else ['kit', 'art', 'voice'] + (['effects'] if row.get('effects') else []):
+            o = P('guests', key, part)
+            add(Step('%s.%s' % (key, part), 'mod_' + key,
+                     [('newchars/officer.py', [key, part, pc, '{mod_base}', '{mod_textures}', '{work}/' + o,
+                                               '--kit', '{work}/' + P('guests', key, 'kit')] + games +
+                       ([('--ffmpeg', '{ffmpeg}')] if part == 'voice' else []))],
+                     needs=['pc', 'mod_base'] + row['needs'] + (['ffmpeg'] if part == 'voice' else []),
+                     deps=['base.pc_mods', 'base.pc_bodies'] + {'art': [key + '.kit'], 'voice': ['base.pc_voice']}.get(part, []), install=[(o + '/', '')]))
+    demonic = P('guests', 'demonic_horse')
+    add(Step('horses.demonic', 'mod_demonic', [('wo3u/demonic_horse.py', ['make', '{wo3u}', pc, '{work}/' + demonic])],
+             needs=['pc', 'wo3u'], deps=['base.pc_horse'], install=[(demonic + '/', '')],
+             note='the models of the Demonic Red Hare and Matsukaze: horses/demonic, horses/matsukaze. horses.cards draws their cards from them'))
+    # The ground of the PS2 maps on the terrain of the PS2 content (mod-base), so whatever stands on it stays in place
+    ground = 'ps2/stage/ground'
+    fine = P('guests', 'ground_empires')
+    add(Step('ground.empires', 'mod_ground_empires', [('ps3/stage_ground.py', ['build', emp, '{mod_base}/' + ground, '{work}/' + fine + '/' + ground])],
+             needs=['empires', 'mod_base'], install=[(fine + '/', '')],
+             note='ground of maps 24-27 from Dynasty Warriors 6: Empires (docs/re/sm5mod_ps3maps.md 10)'))
+    fine = P('guests', 'ground_jieting')
+    add(Step('ground.jieting', 'mod_ground_jieting', [('wo3u/stage_ground.py', ['build', '{wo3u}', '28', '{mod_base}/' + ground + '/stage28.sdf', 'ps2:27',
+                                                                              '{work}/' + fine + '/' + ground])],
+             needs=['wo3u', 'ps2', 'mod_base'], deps=['base.ps2_jieting'], install=[(fine + '/', '')],
+             note='ground of map 28 from Warriors Orochi 3 Ultimate, colours after the PS2 map picture (docs/re/sm5mod_ps3maps.md 11)'))
+    looks = P('guests', 'mythic_looks')
+    add(Step('mythic.looks', 'mod_mythic', [('weapon/mythic_looks.py', [pc, '{mod_base}', '{work}/' + looks])],
+             needs=['pc', 'mod_base'], deps=['base.pc_mods', 'base.pc_weapons'], install=[(looks + '/', '')],
+             note='models and textures of the mythic weapons of the 41 officers: mythic/<officer>/weapon_d'))
+    cards = P('guests', 'horse_cards')
+    add(Step('horses.cards', 'mod_horses', [('ui/horse_cards.py', ['--textures', '{mod_textures}', pc, '{mod_base}', '{work}/' + cards]),
+                                            ('ui/mythic_cards.py', ['--textures', '{mod_textures}', '--bank', '{work}/' + cards + '/ui/station_e.lzp', '--wall', '{work}/extracted/mythic_wall.json',
+                                                                    pc, '{mod_base}', '{work}/' + cards])],
+             needs=['pc', 'mod_base'], deps=['base.pc_mods'], install=[(cards + '/', '')],
+             note='golden, red and violet walls behind the king horses, the marker "Mythic" and golden walls behind the weapons of the 41 officers: '
+             'textures 45 to 48 of ui/station_e.lzp; those of added officers and sets are drawn with them'))
+    # --- outfits from other games: mods/outfits/<officer>/<3-8> (docs/re/import_dw8_outfits.md, import_multiraid2.md) --
+    for look, games in LOOKS.items():
+        o = P('outfits', look)
+        add(Step('look.' + look, 'look_' + look,
+                 [('outfits/make_looks.py', [look, '{work}/extracted/pc', '{work}/' + o] + [('--' + g, '{%s}' % g) for g in games])],
+                 needs=['pc', '|'.join(games)], deps=['base.pc_bodies'] + (['base.pc_diaochan'] if look == 'evolved' else []),
+                 install=[(o + '/', '')]))
     # --- install mapping ------------------------------------------------------------------------------------------
     ins = {s.id: s for s in S}
     fams = new_map_families()
@@ -466,6 +564,8 @@ def steps():
     ins['moveset'].install += [(kit + 'action/', 'action/'), (kit + 'camera/wlview.bin', 'camera/wlview.bin'),
                                (kit + 'effect/efffix.bin', 'effect/efffix.bin')]
     ins['voice'].install += [(P('audio', 'mods', 'sound', 'voice') + '/', 'sound/voice/')]
+    ins['voice.again'].install += [(P('audio', 'mods', 'common', 'message_e.bin'), 'common/message_e.bin')] + \
+                                  [(P('audio', 'mods', 'sound', 'se', n), 'sound/se/' + n) for n in ('seidx.bin', 'se.bin')]
     ins['voice_jp'].install += [(P('audio', 'mods', 'sound', 'voice_jp') + '/', 'sound/voice_jp/')]
     ins['voice_jp.pc'].install += [(P('audio_pc', 'mods', 'sound', 'voice_jp') + '/', 'sound/voice_jp/')]
     ins['voice_jp.ps2jp'].install += [(P('audio_jpps2', 'mods', 'sound', 'voice_jp') + '/', 'sound/voice_jp/')]
@@ -474,6 +574,11 @@ def steps():
     ins['bgm'].install.append((P('bgm', 'BGMLink.g1l'), 'bgm/BGMLink.g1l'))
     ins['movies.ps2'].install.append((P('movie_mods', 'mods', 'movie') + '/', 'movie/'))
     return S
+
+
+def added_officers():
+    with open(os.path.join(TOOLS, 'newchars', 'officers.json'), encoding='utf-8') as f:
+        return json.load(f)
 
 
 def new_map_families():
@@ -499,6 +604,10 @@ def step_of(rel, table=None):
     table = table or installed_by()
     if rel.startswith('movie/movie') and rel[11:14].isdigit():
         return 'movies.x360' if int(rel[11:14]) < 192 else 'movies.ps2'
+    if rel.startswith('outfits/') and rel.split('/')[2] in '345678':
+        return 'look.' + list(LOOKS)[int(rel.split('/')[2]) - 3]
+    if rel == DIAO_CHAN:
+        return 'look.evolved'
     if rel in table:
         return table[rel]
     best = max((d for d in table if d.endswith('/') and rel.startswith(d)), key=len, default=None)
@@ -594,6 +703,8 @@ class Ctx:
         self.jp = os.path.abspath(a.jp_voices) if a.jp_voices else None
         self.jp_ps2 = os.path.abspath(a.jp_ps2) if a.jp_ps2 else None
         self.empires = os.path.abspath(a.empires_iso) if a.empires_iso else None
+        for g in GAMES:
+            setattr(self, g, os.path.abspath(getattr(a, g)) if getattr(a, g) else None)
         self.mod_base = os.path.abspath(a.mod_base) if a.mod_base else None
         self.mod_textures = os.path.abspath(a.mod_textures) if a.mod_textures else None
         self.ffmpeg = find_ffmpeg(a.ffmpeg)
@@ -603,6 +714,7 @@ class Ctx:
     def fmt(self, s):
         return s.format(work=self.work, pc=self.pc or '<--pc>', ps2=self.ps2 or '<--ps2-iso>', x360=self.x360 or '<--x360-iso>',
                         jp=self.jp or '<--jp-voices>', jp_ps2=self.jp_ps2 or '<--jp-ps2>',
+                        **{g: getattr(self, g) or '<--%s>' % g for g in GAMES},
                         empires=self.empires or '<--empires-iso>', mod_base=self.mod_base or '<--mod-base>',
                         mod_textures=self.mod_textures or '<--mod-textures>', ffmpeg=self.ffmpeg or '<ffmpeg>', out=self.out or '<--out>',
                         py=sys.executable)
@@ -623,11 +735,19 @@ class Ctx:
         script, args = cmd[0], cmd[1]
         path = os.path.join(TOOLS, *script.split('/'))
         own = script.split('/')[0] in ('stage', 'scenario')
-        argv = [sys.executable, '-B', '-X', 'utf8'] + ([] if own else ['-I']) + [path] + [self.fmt(x) for x in args]
+        flat = []
+        for x in args:
+            if isinstance(x, str):
+                flat.append(x)
+            elif all(getattr(self, name, None) for y in x for name in re.findall(r'{(\w+)}', y)):
+                flat += x
+        argv = [sys.executable, '-B', '-X', 'utf8'] + ([] if own else ['-I']) + [path] + [self.fmt(x) for x in flat]
         return argv, (os.path.dirname(path) if own else self.work)
 
     def have(self, need):
-        return {'pc': bool(self.pc), 'ps2': bool(self.ps2), 'x360': bool(self.x360), 'jp': bool(self.jp),
+        if '|' in need:
+            return any(self.have(n) for n in need.split('|'))
+        return {**{g: bool(getattr(self, g)) for g in GAMES}, 'pc': bool(self.pc), 'ps2': bool(self.ps2), 'x360': bool(self.x360), 'jp': bool(self.jp),
                 'jp_ps2': bool(self.jp_ps2), 'empires': bool(self.empires), 'mod_base': bool(self.mod_base),
                 'ffmpeg': bool(self.ffmpeg), 'bash': bool(find_bash()), 'gpu': self.a.allow_gpu,
                 'fonts': not missing_fonts()}[need]
@@ -719,7 +839,7 @@ def up_to_date(ctx, s, man):
     """True when the step need not run: installed outputs match the manifest, or the stamp is there."""
     if ctx.a.force and s.id in ctx.a.force:
         return False
-    if any(d in ctx.ran for d in s.deps):
+    if any(d in ctx.ran for d in (*s.deps, *BETTER.get(s.id, ()))):
         return False
     for src, dst in s.same:
         a = os.path.join(ctx.work, *src.split('/'))
@@ -743,6 +863,26 @@ def up_to_date(ctx, s, man):
                     loose = True     # encoder/gpu bytes need not match: presence plus this machine's stamp
             return not loose or os.path.exists(stamp)
     return os.path.exists(stamp) and all(os.path.exists(os.path.join(ctx.work, *o.split('/'))) for o in s.outs)
+
+
+def brief_gpu(ctx):
+    """The grounds of the pause maps through Real-ESRGAN. When that fails they are only enlarged: no reason to stop a build of hours."""
+    art = os.path.join(ctx.work, 'extracted', 'upscale', 'ps2art', 'brief')
+    up, names = os.path.join(art, 'up'), ['g%02d.png' % k for k in NEW_K]
+    exe = os.environ.get('DW6_ESRGAN') or os.path.join(REPO, 'external', 'realesrgan', 'realesrgan-ncnn-vulkan.exe')
+    shutil.rmtree(up, ignore_errors=True)
+    os.makedirs(up)
+    try:
+        r = subprocess.run([exe, '-i', os.path.join(art, 'in'), '-o', up, '-n', 'realesrgan-x4plus', '-s', '4', '-f', 'png'],
+                           capture_output=True, text=True, errors='replace')
+        lost = [n for n in names if not os.path.isfile(os.path.join(up, n))]
+        why = 'it ended with %d' % r.returncode if r.returncode else 'it lost the graphics card' if 'failed' in r.stderr else \
+            'no %s' % lost[0] if lost else ''
+    except OSError as ex:
+        why = str(ex)
+    if why:
+        shutil.rmtree(up, ignore_errors=True)       # a lost device leaves black pictures
+        print('NOTE: Real-ESRGAN did not make the grounds of the pause maps (%s): they are enlarged without it' % why)
 
 
 def builtin(ctx, name):
@@ -772,6 +912,8 @@ def builtin(ctx, name):
         r = subprocess.run(['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ps1, '-Only', cat], cwd=ctx.work)
         if r.returncode:
             raise RuntimeError('run_gpu.ps1 -Only %s failed (%d)' % (cat, r.returncode))
+    elif name == 'brief_gpu':
+        brief_gpu(ctx)
     elif name.startswith('manual_'):
         raise RuntimeError('manual step: see the note in --plan')
     else:
@@ -783,37 +925,47 @@ STEP_JOBS = 3            # steps run side by side (DW6_STEP_JOBS); 1 runs them o
 # file-access trace of a cold run (2026-12-22, installer_pipeline.md 1) found the two touching the same files.
 # Not deps: these pull nothing into the selection, block nothing and force no rerun. GPU steps (not traced) wait
 # for every step declared before them.
+BETTER = {'maps.briefing': ('maps.brief_art',)}     # it takes the output of these steps when they ran, and does without them
 AFTER = {
     'base.pc_voice': ('base.pc',),      # both write extracted/pc/sound/voice/voice.bin + voiceidx.bin (same bytes)
     'base.pc_se': ('base.pc', 'base.pc_voice'),     # the same for sound/se/; one writer in extracted/pc at a time
     'base.pc_mods': ('base.pc', 'base.pc_voice', 'base.pc_se'),
+    'base.pc_bodies': ('base.pc', 'base.pc_voice', 'base.pc_se', 'base.pc_mods'),
+    'base.pc_horse': ('base.pc', 'base.pc_voice', 'base.pc_se', 'base.pc_mods', 'base.pc_bodies'),
+    'base.ps2_jieting': ('base.ps2',),
+    'base.pc_diaochan': ('base.pc', 'base.pc_voice', 'base.pc_se', 'base.pc_mods', 'base.pc_bodies', 'base.pc_horse'),
     'base.jp_se': ('base.jp',), 'base.ps2_jp_se': ('base.ps2_jp',),     # and in jp_pc, ps2_jp
     'se_jp.pc': ('se_jp',), 'se_jp.ps2': ('se_jp', 'se_jp.pc'),       # all install sound/se_jp/
     'voice_jp.pc': ('voice_jp',),       # both install sound/voice_jp/ (the manager selects one; the CLI can take both)
     'voice_jp.ps2jp': ('voice_jp', 'voice_jp.pc'),     # the third variant of sound/voice_jp/
     'voice_jp.ps2only': ('voice_jp', 'voice_jp.pc', 'voice_jp.ps2jp'),                         # the fourth
     'voice_jp.ps2only_pc': ('voice_jp', 'voice_jp.pc', 'voice_jp.ps2jp', 'voice_jp.ps2only'),  # the fifth
-    # read the PS2 ELF, extracted/ps2_disc/SLUS_217.74 (base.ps2_disc), without depending on it
-    'scn.new_maps': ('base.ps2_disc',), 'scn.seven': ('base.ps2_disc',), 'scn.merge03': ('base.ps2_disc',),
-    'text.story': ('base.ps2_disc',),
-    # also: ps2_units looks probes stage_maps/ps2_25/S26-Act.bin and gimmickpac-26.bin (maps.logic) and reads them
+    # ps2_units looks probes stage_maps/ps2_25/S26-Act.bin and gimmickpac-26.bin (maps.logic) and reads them
     # when they exist, so its unittype.bin could differ if it ran first
-    'scn.unittype': ('base.ps2_disc', 'maps.logic'),
+    'scn.unittype': ('maps.logic',),
 }
 
 # rough seconds of the long steps (cold run on an 8-core CPU, 2026-12): with more than one job, the ready step
 # with the longest estimated chain still ahead of it starts first, so the terrain chain is never queued behind
 # steps that have slack. Other steps count 1 s.
-EST = {'base.pc': 20, 'maps.sdf': 780, 'maps.layout': 65, 'maps.cells': 20, 'maps.briefing': 50, 'ui.names': 75,
-       'ui.station': 35, 'ui.sides': 90, 'ui.art': 300, 'moveset.bones': 140, 'moveset.anim': 40, 'voice': 45, 'voice_jp.ps2jp': 40,
-       'voice_jp.ps2only': 300, 'voice_jp.ps2only_pc': 280, 'bgm': 21,
+EST = {'base.pc': 18, 'maps.sdf': 780, 'maps.layout': 65, 'maps.cells': 22, 'maps.minimap': 10, 'maps.briefing': 30, 'ui.names': 65,
+       'ui.station': 38, 'ui.sides': 21, 'ui.art': 287, 'moveset.bones': 126, 'moveset.anim': 37, 'moveset.weapons': 11,
+       'voice': 45, 'voice.again': 5, 'voice_jp.ps2jp': 40,
+       'voice_jp.ps2only': 300, 'voice_jp.ps2only_pc': 280, 'bgm': 21, 'bgm.orochi3': 150,
        'se_jp': 10, 'se_jp.pc': 5, 'se_jp.ps2': 15,
-       'movies.x360': 30, 'movies.ps2': 180, 'menghuo.art': 15}
+       'movies.x360': 30, 'movies.ps2': 180, 'menghuo.kit': 5, 'menghuo.art': 160, 'horses.cards': 200, 'horses.demonic': 3, 'ground.empires': 15, 'ground.jieting': 150,
+       **{'look.' + x: 100 for x in LOOKS}}
+EST_PART = {'kit': 75, 'art': 140, 'voice': 14, 'effects': 2, 'set': 97}      # of an added officer or a moveset set
+
+
+def estimate(sid):
+    """rough seconds of a step"""
+    return EST.get(sid) or EST_PART.get(sid.partition('.')[2], 1)
 
 # steps with their own worker pools (they read DW6_JOBS: sdf_compile / stage_layout, bonemap, convert_movies). When
 # several can run side by side, each gets an equal share of DW6_JOBS (default: CPUs - 1), so the pools add up to
 # about the machine instead of a multiple of it. Their bytes do not depend on the worker count.
-POOLED = ('maps.sdf', 'maps.layout', 'moveset.bones', 'movies.ps2', 'menghuo.art')
+POOLED = ('maps.sdf', 'maps.layout', 'moveset.bones', 'movies.ps2', 'menghuo.art') + tuple('look.' + x for x in LOOKS)
 
 
 def step_jobs():
@@ -881,6 +1033,10 @@ def run_step(ctx, s, pool_jobs=None):
                     so.close()
                 if r.returncode:
                     raise RuntimeError('exit %d: %s' % (r.returncode, ' '.join(a for a in argv[1:] if not a.startswith('-'))))
+        with open(logp, encoding='utf-8', errors='replace') as log:
+            for line in log:
+                if line.startswith('NOTE: '):
+                    print('       ' + line.rstrip())
         n = len(install_files(ctx, s)) if (s.install and ctx.out) else 0
         open(os.path.join(ctx.work, '.build_all', s.id + '.ok'), 'w').write(time.ctime() + '\n')
         return True, 'done in %.0f s, %d files installed' % (time.time() - t0, n), ''.join(buf)
@@ -893,11 +1049,27 @@ def run_step(ctx, s, pool_jobs=None):
             sys.stdout.tl.buf = None
 
 
+def progress_of(ctx, s, seen):
+    """The last "@@ ..." line of a running step's log, when it is a new one. seen: {step id: (bytes read, last line)}"""
+    at, last = seen.get(s.id, (0, ''))
+    try:
+        with open(os.path.join(ctx.work, '.build_all', 'logs', s.id + '.log'), 'rb') as f:
+            f.seek(at)
+            new = f.read()
+    except OSError:
+        return ''
+    new = new[:new.rfind(b'\n') + 1]
+    lines = [x[3:].strip() for x in new.decode('utf-8', 'replace').splitlines() if x.startswith('@@ ')]
+    seen[s.id] = at + len(new), lines[-1] if lines else last
+    return lines[-1] if lines and lines[-1] != last else ''
+
+
 def run(ctx, sel):
     """Run the selected steps: up to step_jobs() at once, each as soon as the steps it depends on (and its AFTER
     steps, and the base extraction) are settled; the ready step with the longest estimated chain ahead (EST) first,
     or with one job the earliest declared, which is the old serial order. Prints "[run]  <id>" when a step starts and, when it ends, one
     block: "[done] <id>  done in N s, M files installed" or "[fail] <id>  FAILED: ...", then what it printed.
+    In between, "[part] <id>  n/m what" for the steps that say how far they are.
     Steps with nothing to do print one line as before ([ok] / [skip] / [todo]). Returns the failed step ids."""
     man = read_manifest()
     os.makedirs(os.path.join(ctx.work, '.build_all', 'logs'), exist_ok=True)
@@ -915,8 +1087,8 @@ def run(ctx, sel):
     base = [x.id for x in sel if x.comp == 'base']
 
     def waits(s):
-        w = [d for d in s.deps if d in order] + [d for d in AFTER.get(s.id, ()) if d in order]
-        if s.status == 'gpu':
+        w = [d for d in (*s.deps, *AFTER.get(s.id, ()), *BETTER.get(s.id, ())) if d in order]
+        if s.status == 'gpu' and ctx.a.allow_gpu:
             w += [x.id for x in sel[:order[s.id]]]
         if s.comp != 'base':
             w += base       # the extraction steps (~20 s, disk-heavy) first, alone: everything reads them
@@ -924,12 +1096,13 @@ def run(ctx, sel):
 
     tail = {}               # estimated seconds from a step's start to the end of the longest chain after it
     for x in reversed(sel):
-        tail[x.id] = EST.get(x.id, 1) + max([tail[y.id] for y in sel if x.id in y.deps and y.id in tail] or [0])
+        tail[x.id] = estimate(x.id) + max([tail[y.id] for y in sel if x.id in y.deps and y.id in tail] or [0])
 
     def classify(s):
         """None when the step must run; else the line to print (the step is settled)."""
         if ctx.a.extracted and s.id in ('base.pc', 'base.pc_voice', 'base.ps2', 'base.ps2_disc', 'base.jp', 'base.ps2_jp',
-                                        'base.pc_se', 'base.pc_mods', 'base.jp_se', 'base.ps2_jp_se'):
+                                        'base.pc_se', 'base.pc_mods', 'base.pc_bodies', 'base.pc_horse', 'base.pc_diaochan', 'base.ps2_jieting',
+                                        'base.jp_se', 'base.ps2_jp_se'):
             return '[skip] %-20s provided by --extracted' % s.id
         if s.id == 'ui.art' and ctx.a.pack_art:
             return '[skip] %-20s the texture pack installed with this build supplies these files (--pack-art)' % s.id
@@ -960,7 +1133,7 @@ def run(ctx, sel):
     share = max(1, total // pooled) if pooled > 1 else None
     real = sys.stdout
     sys.stdout = StepOutput(real)
-    pending, to_run, running = list(sel), set(), {}
+    pending, to_run, running, seen = list(sel), set(), {}, {}
     try:
         with ThreadPoolExecutor(max_workers=jobs) as pool:
             while pending or running:
@@ -989,7 +1162,13 @@ def run(ctx, sel):
                     if pending:     # cannot happen (waits only name selected steps), but never spin
                         raise RuntimeError('build_all: steps left that can never start: %s' % ', '.join(x.id for x in pending))
                     break
-                done, _ = wait(list(running), return_when=FIRST_COMPLETED)
+                done = ()
+                while not done:
+                    done, _ = wait(list(running), timeout=1, return_when=FIRST_COMPLETED)
+                    for s in running.values():
+                        line = progress_of(ctx, s, seen)
+                        if line:
+                            print('[part] %-20s %s' % (s.id, line), flush=True)
                 for f in sorted(done, key=lambda f: order[running[f].id]):
                     s = running.pop(f)
                     ok, msg, text = f.result()
@@ -1060,8 +1239,10 @@ def verify(ctx, sel, man=None, quiet=False):
 
 
 COMPONENTS = ['base', 'maps', 'scenario', 'text', 'ui', 'ui_hires', 'moveset', 'voice', 'voice_jp', 'voice_jp_pc', 'voice_jp_ps2',
-              'voice_jp_ps2only', 'voice_jp_ps2only_pc', 'se_jp', 'se_jp_pc', 'se_jp_ps2', 'bgm',
-              'movies_x360', 'movies_ps2', 'textures', 'mod_effects', 'mod_menghuo']
+              'voice_jp_ps2only', 'voice_jp_ps2only_pc', 'se_jp', 'se_jp_pc', 'se_jp_ps2', 'bgm', 'bgm_orochi3',
+              'movies_x360', 'movies_ps2', 'textures', 'mod_effects', 'mod_menghuo', 'mod_orochi',
+              'mod_demonic', 'mod_mythic', 'mod_horses', 'mod_ground_empires', 'mod_ground_jieting'] + ['mod_' + x['id'] for rows in ('officers', 'sets') for x in added_officers()[rows]] + \
+             ['look_' + x for x in LOOKS]
 DEFAULT_COMPONENTS = ['maps', 'scenario', 'text', 'ui', 'moveset', 'voice', 'bgm']
 
 
@@ -1080,7 +1261,11 @@ def main(argv=None):
                     'with its LINKVOI.IDX/.BIN and LINKSE.IDX/.BIN (optional: with --jp-voices and --ps2-iso, the PS2-only lines of the '
                     'Japanese voices in Japanese; without --jp-voices, the whole Japanese bank from this disc)')
     ap.add_argument('--empires-iso', help='the PS3 disc of Dynasty Warriors 6: Empires (BLES-00540), decrypted image or a '
-                    'folder with its LINKDATA.IDX/.BIN (only for mod_effects and mod_menghuo)')
+                    'folder with its LINKDATA.IDX/.BIN (only for the components mod_*)')
+    for g, text in zip(GAMES, ('the folder of Dynasty Warriors 8: Xtreme Legends (Steam)', 'the folder of Warriors Orochi 3 '
+                               'Ultimate (Steam)', 'the folder of Musou Orochi Z (PC)', 'the Xbox 360 disc of Warriors Orochi 2',
+                               'the PS3 disc of Dynasty Warriors: Strikeforce')):
+        ap.add_argument('--' + g, help=text + ' (only for look_* and mod_*)')
     ap.add_argument('--mod-base', help='mod_*: the tables and menu sheets the mod changes, as they are without it '
                     '(laid out like mods\\)')
     ap.add_argument('--mod-textures', help='mod_*: the folder with the installed hi-res textures')

@@ -363,6 +363,69 @@ def _linear_curve(values, times, tol=0.0):
     return Curve(keys, ts)
 
 
+def _cubic(values, times, a, b):
+    """The cubic from knot a to knot b that passes through both and is nearest to the samples between (least squares):
+    v0 + (v1 - v0) u + u (1 - u) (p + q u) -> p, q, largest deviation.  Half way between two samples it may leave the
+    straight line only as much as the curve bends the same way on both sides of them: a joint that jumps from one
+    frame to the next would else swing out before and after it, and the game does ask for times between the frames"""
+    v0, d, t0, span = values[a], values[b] - values[a], times[a], times[b] - times[a]
+    rows, aa, ab, bb, ay, by = [], 0.0, 0.0, 0.0, 0.0, 0.0
+    for m in range(a + 1, b):
+        u = (times[m] - t0) / span
+        x = u * (1 - u)
+        z, y = x * u, values[m] - v0 - d * u
+        rows.append((x, z, y))
+        aa, ab, bb, ay, by = aa + x * x, ab + x * z, bb + z * z, ay + x * y, by + z * y
+    det = aa * bb - ab * ab
+    if len(rows) >= 2 and det > 1e-12 * aa * bb:
+        p, q = (ay * bb - by * ab) / det, (by * aa - ay * ab) / det
+    else:
+        p, q = (ay / aa if aa else 0.0), 0.0
+    worst = max((abs(p * x + q * z - y) for x, z, y in rows), default=0.0)
+    if rows:
+        def bend(m):
+            m = min(max(m, 1), len(values) - 2)
+            return values[m - 1] - 2 * values[m] + values[m + 1]
+        for m in range(a, b):
+            u = ((times[m] + times[m + 1]) / 2 - t0) / span
+            off = abs(v0 + d * u + u * (1 - u) * (p + q * u) - (values[m] + values[m + 1]) / 2)
+            x, y = bend(m), bend(m + 1)
+            worst = max(worst, off - (0.2 * min(abs(x), abs(y)) if x * y > 0 else 0.0))
+    return p, q, worst
+
+
+def _cubic_curve(values, times, tol):
+    """As _linear_curve, with the cubic segments that the game's own files have: exact at the knots, elsewhere within tol.
+    Fewer keys for the same moves, so a set takes less of the memory of a battle."""
+    n = len(values)
+    if n == 1 or all(v == values[0] for v in values):
+        return _linear_curve(values, times)
+    keys, ts, a = [], [], 0
+    while a < n - 1:
+        # the longest segment that is near enough: steps that double, then between the last good and the first bad one
+        good, bad, step = a + 1, n, 2
+        while good < n - 1:
+            b = min(a + step, n - 1)
+            step *= 2
+            if b <= good:
+                continue
+            if _cubic(values, times, a, b)[2] > tol:
+                bad = b
+                break
+            good = b
+        while bad - good > 1:
+            b = (good + bad) // 2
+            if _cubic(values, times, a, b)[2] > tol:
+                bad = b
+            else:
+                good = b
+        p, q, _ = _cubic(values, times, a, good)
+        keys.append((f2bits(-q), f2bits(q - p), f2bits(values[good] - values[a] + p), f2bits(values[a])))
+        ts.append(f2bits(times[good]))
+        a = good
+    return Curve(keys, ts)
+
+
 def from_samples(duration, fps, tracks, groups=None, flags=0x21, tol_rot=0.0, tol_pos=0.0):
     """Build a G1A from dense samples.
 
@@ -371,7 +434,7 @@ def from_samples(duration, fps, tracks, groups=None, flags=0x21, tol_rot=0.0, to
     groups: list of bone-id lists; default [all bones].  Group 1 of stock body
             animations is a subset of group 0 that shares its tracks.
     Rotations become type 2 (quat) or type 4 (quat + pos) tracks with one linear
-    segment per frame (or fewer with tol_* > 0)."""
+    segment per frame, or with cubic ones as long as tol_* allows."""
     g = G1A()
     g.flags = flags
     g.duration = f2bits(duration)
@@ -383,11 +446,11 @@ def from_samples(duration, fps, tracks, groups=None, flags=0x21, tol_rot=0.0, to
         if n > 1:
             times[-1] = duration
         qs = _align_quats(tr['rot'])
-        curves = [_linear_curve([q[c] for q in qs], times, tol_rot) for c in range(4)]
+        curves = [(_cubic_curve if tol_rot > 0 else _linear_curve)([q[c] for q in qs], times, tol_rot) for c in range(4)]
         ty = 2
         if tr.get('pos') is not None:
             ty = 4
-            curves += [_linear_curve([p[c] for p in tr['pos']], times, tol_pos) for c in range(3)]
+            curves += [(_cubic_curve if tol_pos > 0 else _linear_curve)([p[c] for p in tr['pos']], times, tol_pos) for c in range(3)]
         bone_track[tr['bone']] = len(g.tracks)
         g.tracks.append(Track(ty, curves))
     if groups is None:

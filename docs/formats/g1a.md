@@ -262,13 +262,14 @@ Caveats [med]:
    - type **2** (quaternion) for rotation-only bones;
    - type **4** (quaternion + position) where the source animates translation, at least the root/hips (bone 1);
    - quaternions in (x, y, z, w), absolute local, made hemisphere-continuous between frames. They need not be unit length, because the engine normalises.
-4. **Keys: the simplest encoding is piecewise linear**, one segment per frame interval:
+4. **Keys: `from_samples` writes cubic segments when a tolerance is given** (since 2026-12-26), each as long as the tolerance allows, exact at its ends. The simplest encoding is piecewise linear, one segment per frame interval (used without a tolerance):
    - `a = b = 0`, `c = v[i+1] - v[i]`, `d = v[i]`, end time = `(i+1)/fps`, with the last time = duration exactly;
    - a constant channel = one key `(0, 0, 0, v)` at t = duration.
    - Cubic (Hermite/Catmull-Rom) coefficients use the same layout if smoother in-between frames are wanted. The game ticks at 60 Hz, so linear at 60 fps is enough.
 5. **Size:**
    - Dense linear keys make large files: slot 0 is 17.6 KB stock against 317 KB dense.
    - With greedy knot removal (`tol_rot=1e-4`, `tol_pos=1e-2`) it is 48 KB, with at most 0.02° of rotation error at the frames.
+   - Straight lines with `tol_rot=0.003`, `tol_pos=0.15` need about 7 keys a curve, the game's own files have 2.5. With cubic segments and the same tolerance the sixteen moveset sets became about half as large (7.7-17.2 MB before, 4.1-9.0 MB after). At the frames the deviation is the tolerance. Half way between two frames a cubic may leave the straight line only as much as the curve bends the same way on both sides: without that rule a joint that jumps from one frame to the next swung out before and after it (63 degrees, 96 units in Ling Tong's nunchaku), and the game does ask for times between the frames. With it, old against new at 240 samples a second in all sixteen sets: 4 to 8 degrees at the worst moment, up to 12 units; more only for a weapon in flight, whose path is rounder between the frames (133 units for Xiahou Yuan's rod, which flies 2,000 units a frame).
    - Keep motion banks small: the whole `.bin` is loaded per battle.
 6. **Proof:**
    - Resampling Cao Cao's slots 0, 1, 2 and 5 at 60 fps and rebuilding gives **0.0000° and 0.0000 units of error at the frame times** for the dense rebuild. With the tolerances above it is ≤ 0.022° and ≤ 0.01 units. The rebuilt files parse in strict (canonical) mode.

@@ -41,7 +41,7 @@ const Field kFields[] = {
     F(render_scale, "Quality", 1.0, 0.5, 4.0),
     F(draw_distance, "Quality", 3.0, 1.0, 3.0),
     U(hdr_enabled, "HDR", 0, 0, 1),
-    F(hdr_peak_nits, "HDR", 1000, 80, 10000),
+    F(hdr_peak_nits, "HDR", 1000, 80, 4000),
     F(hdr_paper_white_nits, "HDR", 203, 80, 1000),
     F(hdr_ui_nits, "HDR", 203, 80, 1000),
     U(prompt_style, "Input", DW6OV_PROMPTS_AUTO, 0, 4),  // 4 = Nintendo (appended)
@@ -85,6 +85,8 @@ const Field kFields[] = {
     // Any aspect ratio (docs/re/aspect_ratio.md), live: FOV multiplier; HUD 0 = 16:9 centred, 1 = stretched.
     F(fov_scale, "Display", 1.0, 0.75, 1.5),
     U(hud_mode, "Display", 0, 0, 1),
+    // Names and life bars above units (game/life_bars.cpp), live: 1 the game's hide button does nothing.
+    U(keep_life_bars, "Display", 1, 0, 1),
     // Overhaul menu (overlay.cpp), live: 0 centred window, 1 left side bar, 2 right side bar.
     U(menu_position, "Menu", 2, 0, 2),
     // High refresh rate (docs/re/framerate.md 11): 0 stock 60 fps, 1 match the display, 61.. = that cap.
@@ -102,8 +104,42 @@ const Field kFields[] = {
     U(scene_msaa, "Quality", 0, 0, 8),
     // Meng Huo (game/slot42.cpp), at start. `menghuo` was [Debug] officer_slot42 before: see Load.
     U(menghuo, "Content", 0, 0, 1),
-    U(menghuo_level50, "Content", 0, 0, 1),
     U(menghuo_unlock_in_battle, "Content", 0, 0, 1),
+    U(orochi, "Content", 0, 0, 1),  // the same for Orochi
+    U(jiangwei, "Content", 0, 0, 1),
+    U(daqiao, "Content", 0, 0, 1),
+    U(orochix, "Content", 0, 0, 1),
+    U(daji, "Content", 0, 0, 1),
+    U(kiyomori, "Content", 0, 0, 1),
+    U(wukong, "Content", 0, 0, 1),
+    U(tadakatsu, "Content", 0, 0, 1),
+    U(keiji, "Content", 0, 0, 1),
+    // Personal stages that bring a mythic weapon or a True king horse (game/challenges.cpp), live.
+    U(challenges, "Content", 0, 0, 1),
+    // Battle music (game/music_menu.cpp): on the loading screen Tab, or the north button of a pad, opens a list of the
+    // game's tracks for this battle, and those of Warriors Orochi 3 if mods\bgm\orochi3.g1l is there. The first entry is the
+    // stage's own music. The themes of Lu Bu, rivals and commanders still cut in. On at the next start, off live.
+    U(music_menu, "Content", 1, 0, 1),
+    // Outfits 3-9 from mods\outfits (game/extra_outfits.cpp): on at the next start, off live. Unlock rule, live:
+    // 0 level steps, 1 all at once, 2 as in the original game (level 25).
+    U(extra_outfits, "Content", 0, 0, 1),
+    U(outfit_unlock, "Content", 1, 0, 2),
+    // Aura of the evolved outfit (game/evolved_aura.cpp), live. Needs extra_outfits, but for Orochi and Orochi X,
+    // who have it in every outfit. 0 off, 1 lightning,
+    // 2 energy flames (gfx/aura_glow.cpp), 3 both.
+    U(evolved_aura, "Quality", 1, 0, 3),
+    U(evolved_aura_when, "Quality", 0, 0, 1),  // 0 always, 1 full Musou, Musou attack or Tome
+    // Transformation in battle (game/extra_outfits.cpp): in outfit 1 or 2 the officer turns into his evolved look
+    // (outfit 8) during a Musou attack (1), or during a Musou attack and while a Tome runs (2). 3: the Musou button with a full
+    // gauge turns him, a second press is the attack, and he turns back when that is over. Needs extra_outfits and
+    // that outfit's files. transform_level: the level he needs, 0 none. On from the next start of the game, off at once; the level from the next battle.
+    U(transform, "Content", 0, 0, 3),
+    U(transform_level, "Content", 0, 0, 50),
+    // Tests of planned features (game/feature_tests.cpp): off, and none writes to the save.
+    U(test_orochi_chain, "Tests", 0, 0, 1),
+    U(test_true_horse, "Tests", 0, 0, 9),
+    U(test_mythic_weapon, "Tests", 0, 0, 1),
+    U(test_full_stats, "Tests", 0, 0, 1),
 };
 #undef U
 #undef F
@@ -185,6 +221,18 @@ bool Set(const char* key, double value) {
     }
   }
   return false;
+}
+
+bool Find(const char* key, Limits* out) {
+  for (const Field& f : kFields)
+    if (std::strcmp(f.key, key) == 0) return *out = {f.def, f.lo, f.hi}, true;
+  return false;
+}
+
+double Value(const char* key) {
+  for (const Field& f : kFields)
+    if (std::strcmp(f.key, key) == 0) return Fetch(f);
+  return 0;
 }
 
 }  // namespace dw6::config

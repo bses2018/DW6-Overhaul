@@ -3677,6 +3677,69 @@ Source `extracted/port/stage_maps/rails_fix3/`, target under `DW6 PC\mods\ps2\st
   - §24.5's slope-variant mismatch (dy and float on S25 are placement properties).
 - **SlopeCell.** The S27 SlopeCell from HEAD (`FLOOR_COVER`, 2 cells) is not shipped. It is a separate change.
 
+## 28. Where the player may walk: troop entrances, the ramp of Ye Castle, Tong Gate's ships (2026-12-26)
+
+Play test: on all five maps the player could walk into the places where troops arrive and flee; on Tong Gate the way to the ships was blocked from Cao Cao's side (`tong_gate.md` §4 "Deck pass" 6); on He Bei the horse got stuck at Yuan Shao's camp and a jump freed it. Static work; built, not tested in game.
+
+### 28.1 How the stock maps close the troop entrances [high]
+
+- **Entrance areas.** Section 4 of `areaNN.bin` lists the areas where troops arrive and flee. The ones on the rim have ids below the lowest camp area (1..n), one area link each, and a mouth on a line such as x or z = 12,000. The strips inside the camps are in the same list; those are closed by the building models themselves.
+- **The wall.** On the stock PC maps an invisible wall stands in each mouth: S01 model 205 = S07 168 = S26 100. One part, no mesh, one Coll quad 1,000 wide from y −100 to 2,000, sec4 type 240. Wide mouths have several side by side.
+- **Why it stops only the player.** Row +0x38 of type 240 is 1. The wall loop in `FUN_004b17c0` compares it with the class of the walker (vtable +0x108): 1 = a player on foot or a player's horse. Soldiers, officers and horses without a player pass. The quad works from its front (+z) only, so a player who is inside can leave.
+- **NoEnter and SlopeCell are 0 in the mouths**, and must be: `FUN_00482820` / `FUN_00482880` do not ask who walks, so blocked cells would stop the troops too.
+- **Proof 1, `stage_walls.py stock`:** a wall of this model stands on every rim mouth of 0-4 and 6-17, except S16 area 8 (node type 12), which another player-only wall closes. The rule-of-thumb exceptions it prints for S05 and S20 are areas inside the field, without links.
+- **Proof 2, flood fill** (50-unit grid; NoEnter and SlopeCell with half cells, Coll walls with their facing, height range, +0x38 and the BurnedCell bit, floors, radius 50 on foot and 120 on a horse, from all start points of the map's scenarios), maps 0-4 and 6-17, 86 rim areas:
+
+  | Walker | Rim areas reached |
+  |---|---|
+  | Soldier | 86 of 86 |
+  | Player on foot / on a horse | 0 / 0 |
+  | Player on foot / on a horse, player-only walls taken out | 86 / 86 |
+
+- **The PS2** has no group at these places on any map. Its kind-33 groups (the same quad) are nine internal walls on maps 7, 12 and 13 and four on map 25. So the layouts built from the PS2 groups never had the walls. How the PS2 keeps the player out was not found. The stock PC maps 12 and 13 dropped their seven kind-33 walls, map 7 kept one of two.
+
+### 28.2 Fix: `tools/stage/stage_walls.py`
+
+`fix K` runs in `maps.layout` after `stage_items.py`. It appends one model (the stock wall, copied from S07 168) to Opl2, Coll and ModelC and places it at every mouth. `stage_cells.py build` then sets BurnedCell bit 2 there. The positions are in `MOUTHS`; `validate` compares them with the area file and NoEnter.
+
+| Map | Mouths | Walls | BurnedCell |
+|---|---|---|---|
+| S24 Jiang Dong | 4 | 6 | unchanged |
+| S25 He Bei | 5 | 5 | unchanged |
+| S26 Tong Gate | 4 | 5 | changed (both states) |
+| S27 Ru Xu Kou | 3 | 4 + 1 (28.4) | changed |
+| S28 Jie Ting | 11 (10 areas) | 21 | changed |
+
+- **Funnels.** Five mouths (S24 areas 2 and 4, S28 areas 3, 8 and 9) have beveled rim cells beside the area that are free on the line too. There the walls are 2,000 wide (`FUNNELS`); with 1,000 to 1,500 the fill still got into the three of S28.
+- **Before / after**, same fill: player on foot and on a horse 26 of 26 areas before, 0 after. Soldiers 26 of 26 before and after, and no walkable point lost. For the player only the strip in front of each wall is lost (one radius).
+- **Every start point to every camp**, one start at a time, for soldiers, foot and horse, on all five maps: nothing missed after the fix (Jie Ting: except from the hidden slot 16 of PC 58, whose own place (50500, 67500) is blocked ground in the PS2 data). No player starts inside an entrance area, and no event condition of the six scenarios asks for a place there.
+- **Both grounds.** At every corner of a walkable cell (30,335 to 51,621 points a map) the Empires / Orochi 3 grounds and the PS2 grounds with the finer hills have the same height (largest difference 0.00); only ground outside the walkable cells differs. One set of files fits all.
+- **Finer hills.** `hills.py` keeps the ground under placed objects, so the new walls count. Of the PS2 grounds only `stage27.sdf` and `stage28.sdf` come out different (3 and 25 points beside the walls); 24, 25 and 26 stay byte-equal. NoEnter and SlopeCell do not change on any map.
+
+### 28.3 He Bei: a horse could not ride up to the inner fort [high for the data and the rule]
+
+- **Place.** The inner fort of Ye Castle, x 18,000-23,000, z 10,000-15,000, where the elite forces appear (ev29, units 19 and 20). Its ways in are the south ramp at (20500, 15000) and the bridge from the main camp at (15000-18000, 12500).
+- **Cause.** The rampart base (model 97 = S12 203) is a floor at y 8,550 with side walls that end at 8,550. A wall holds a walker while his feet are more than 10 below its top. It holds a horse 120 before the wall and a man 50 before it.
+  - Ramp (slope 1:2): the feet of a horse are at about 8,507 when it touches, 33 too low. It stops at z about 15,140, at every speed tried. A jump lifts it over the edge. On foot the feet are at 8,542: a man gets over if he slides up to the wall.
+  - Bridge: the deck is at 8,541.5 at that distance. A slow horse passes, a fast one (40 per step or more) stops 1 below the limit.
+- **Compared with the PS2:** the same collision triangles (groups 857 and 893). The area links 54-78-81 are open both ways, so the ramp is meant to be ridden.
+- **Effect in the fill** (horse): Yuan Shao's start reached 2.8 % of the map before, 100 % after.
+- **Fix:** `LIPS` in `stage_walls.py`: the side walls of that model end 110 lower (local y 890). Beside the rampart they are still about 890 high. The other placements of the model are not walkable from the side.
+
+### 28.4 Other pockets for a horse
+
+- **Scan.** Every wall on a walkable place whose top is less than 60 above the walker, at least 300 wide, with ground of the same height behind it: can the walker get behind it within 2,000 units? Stock maps have seven such edges on 0-22, all one-way ledges. The new maps had two, both on He Bei: the ramp above, and the ledge at (37150, 13500).
+- **The ledge stays.** The area links there (20-21-22-24) are open downhill only, so the PS2 means it as a one-way drop from the castle side to the north-east field.
+- **Places without a way out** (reached, but no way back without a jump): one, on Ru Xu Kou: the corner x 44,050-44,450, z 66,750-67,350 behind a pile of 184 (model 45 = S04 176) whose back is a wall. It leads nowhere. Fix: one more player-only wall on the edge of the pile (`POCKETS`). None are left on the five maps, on foot or on a horse.
+- **Jiang Dong** has two more player-only walls, 2,000 wide, at (23000, 38000) and (50000, 53000). They are PS2 groups (converted model 108) and stay.
+
+### 28.5 Built and checked
+
+- **Baseline first:** the layouts, `stage_items.py` and the cells built without the change gave the installed files byte for byte on all five maps.
+- **Changed files:** Opl2, Coll and ModelC of S24-S28; BurnedCell of S26 (and S26_2), S27, S28; the PS2 variants of stage27.sdf and stage28.sdf.
+- **Validates passed:** `stage_walls` 23-27, `stage_cells` new / stock / burned / slop / decks, `stage_decks` 25, `stage_gimmick` 25, `ps2_props` 23-27 (0 failed), `stage_layout` gates (14 right) and camps, `stage_items check` 23-27, `stage_water`, `stage_wet`, `stage_logic`, `stage_setpieces` 26 and 27.
+- [open] Not seen in the game. To check: run and ride into an entrance (red walls: z = 12,000 at x 38,500 on He Bei, for example); ride north up the ramp of the inner fort, from (20500, 17000) over its top end at (20500, 15000), and fast over the bridge; walk from Cao Cao's camp on Tong Gate to the plank at (68500, 45000); see that reinforcements still arrive and beaten officers still leave.
+
 ## Open items
 
 - PS2 parts 1 and 6. ~~The per-batch texture id → bank index~~: resolved. The texture is the chunk header word (§7.2). The per-batch word 1-17 is not a texture, and its meaning is still unknown. ~~The extra positions~~ are unit normals.
@@ -3701,3 +3764,27 @@ Source `extracted/port/stage_maps/rails_fix3/`, target under `DW6 PC\mods\ps2\st
   - The Act table, and how gimmickpac records reference it. Map 26 (Tong Gate) has its Act table (§17), map 27 (Ru Xu Kou) its ships and rockslide (§21). Map 28 (Jie Ting) has its rockslides and cavalry blockade (§25; built, not installed). The live records of map 24 (Jiang Dong: four boats, §25.6) still reference the empty Act form, so they are not installed. Jie Ting's summit fire (PS2 global Acts 0 / 1; PC lead: kind 0x44 on 68xx groups, §25.5) is not built.
   - Minimap: ~~the base glyphs~~ built (§19); gimmick glyphs (ships, siege objects) are still not drawn on the new maps.
   - stages.md says `FUN_004674d0` loads `stageNN-Slope.celbin`. It does not (§9.2): no code computes archive id 0x298 + map.
+
+## Finer hills (2026-12-26, `tools/stage/hills.py`)
+
+Report by the author: hills, mountains and buildings of the added maps look like their lowest quality from a short distance on.
+
+- **Not the reason:** building textures (sizes, mips), H / M / L models and the draw distance are like stock (Ultra holds H to 30,000); near ground and far picture differ in brightness and contrast no more than on stock maps 1, 4, 9, 10, 11; both mesh levels are the full grid.
+- **The reason:** the shape. Second difference of the heights along x on slopes, median / mean: stock 1, 4, 9, 10, 11 = 81-119 / 140-325, ours 2-4 / 43-73. `ps2_heightfield` puts every point between two PS2 points on the straight line, so the hills keep the PS2's 500-unit mesh.
+- **What KOEI did on the 23 regular maps** (measured on 1, 4, 9, 11 outside the walkable ground): even points = the PS2's heights; edge points = middle + 0.176 x curvature along + 0.031 x across + a bump of 59 (standard deviation, two-sided exponential, neighbours independent, r < 0.1); centre points = mean of the corners + 1.884 x (mean of the edge points - mean of the corners) + 43.
+- **`roughen`** does the same on maps 24-28, only where the point lies more than one cell from walkable ground (NoEnter other than 1) and from the box of every placed object, growing over two cells, and less on flat ground. Bumps come from the place (hash), so builds repeat. 20,000-26,000 points a map move, half of them by less than 42, at most 204. `stage_logic.py` calls it when it writes the final `stageNN.sdf`; `extracted/port/stage/sdf` keeps the plain one, and the layout and cell tools read that.
+- **`take`** (`tools/ps3/stage_ground.py`, maps 24-27) uses the hills of Empires instead: height offset -3 / -4,001 / -4,000 / -2 (median near the field), growing over seven cells, not around Empires' holes. The two agree near the field (median 3-56 units within three cells) and part in the mountains (up to 6,500).
+- Result, same measure: 24 51 / 86, 25 55 / 105, 26 46 / 97, 27 40 / 95, 28 42 / 82 (first build, before the kept border went from two cells to one).
+- Unchanged: walkable heights (25 and 27 are rounded anew by up to 1.9 units, their scale grew with the peaks), diagonals, triangle lists, cells, objects.
+- [open] Seen only as shaded relief, not in the game.
+
+## Horizon (2026-12-26, `tools/stage/horizon.py`)
+
+The far terrain (`stageNNfar.sdf` 128 x 128 cells of 2,000 units, `stageNNfar.g1t`) of the regular maps, now for three added ones.
+
+- **Sources:** Tong Gate (26) = map 11's heights, Ru Xu Kou (27) = map 5's (the Empires files 1508 + k are byte-equal to Empires' own for those maps). Without Empires both files come from the player's PC game (`stage_logic.py`); with it (`stage_ground.py`) the textures are Empires', and He Bei (25) gets its own terrain. Jiang Dong (24) has only a filler (`SDFC0040`), Jie Ting (28) nothing.
+- **Height:** He Bei and Tong Gate lie 4,000 higher here than in Empires, so their far terrain is raised by 4,000 (new scale, still 12 bits).
+- **Strips:** Empires' lists use restart marks. `stitched` turns them into the PC's form: last point, first point, first point again when the length is odd. On maps 1, 4, 5, 8, 11 all 24 lists come out byte-equal to the PC's.
+- **DLL (`ps2maps.cpp`):** F-FARSDF 0x49891C, F-FARG1T 0x4987D4, Z-FARG1T 0x4987AA; `g_far` is set when both files are there. The far terrain is centred on the map by the game (0x498740), and ignores the ground detail radius.
+- Far minus near height along the map's edge, 10 / 50 / 90 %: 25 -7,255 / -3,240 / -1,080, 26 -8,488 / -6,496 / -3,051, 27 -9,010 / -7,317 / -4,936; stock 11 -7,799 / -5,643 / -2,789, stock 5 -5,817 / -809 / -198.
+- [open] Not seen in the game.

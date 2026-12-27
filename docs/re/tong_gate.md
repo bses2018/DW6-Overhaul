@@ -207,7 +207,7 @@ Static work only. Scratch scripts are in the session scratchpad `deck/` (`board.
   - **The PC never opens them.** `FUN_005299f0` (records 8/9) only rewrites the link bytes of the area-node table (`[0x75C430]` + 0x356D8 + area·0x44C). It does not touch object collision. So the PC walls stay up after ev34, which is when the user tried.
   - **Facing.** If the wall test is one-sided, which was not read (`FUN_004b9ee0` → `FUN_004b6d30` / `FUN_004b67b0`), it blocks a walker on the normal side, the shore side. Boarding from the shore is blocked either way.
 - **Fix options.** Option (a) is built; see 5 below.
-  - (a) Drop the three switched walls (1-3) and keep wall 4. Boarding is then always open, which is looser than the PS2 (ev34 → ev49 only). The ev34 guard still works, because it is an area test.
+  - (a) Drop the three switched walls (1-3) and keep wall 4. Boarding is then always open, which is looser than the PS2 (ev34 → ev49 only). Since "Deck pass" 6 wall 4 is dropped as well. The ev34 guard still works, because it is an area test.
   - (b) Make them switchable: an Act-driven show/hide of model 100 performed by records 8/9 (needs a DLL or gimmick kind with Act hide/show; none is decoded for static props).
   - (c) Retype them as class-2 walls (+0x38 = 2: NPC and riderless horses). That reverses who is blocked, so probably not.
   - Each is a `stage_layout` change, followed by the §16.7 rebuild order.
@@ -253,7 +253,7 @@ Static work only. Scratch scripts are in the session scratchpad `deck/` (`board.
 
 
 **5. Built (2026-12-18): walls 1-3 removed and the plate widened (`tools/stage/stage_decks.py`, hooked into `stage_layout.build` for k = 25).**
-- **Walls.** `drop_walls` drops the placements of PS2 groups 965, 966 and 967, after checking that each is kind 33 and paired with S07 168. Group 968 (wall 4, on the link that both records keep closed) stays.
+- **Walls.** `drop_walls` drops the placements of PS2 groups 965, 966 and 967, after checking that each is kind 33 and paired with S07 168. Group 968 (wall 4, on the link that both records keep closed) stayed then; it is dropped too since 6.
   - **Deviation from the PS2:** the player can board at any time, not only from ev34 (fleet arrives) to ev49 (flood). The ev34 "player not in the doorway" test still works, because it is an area test.
 - **Plate.** `widen_plate` replaces the Coll of the converted plate model 116 (PS2 groups 957-960; checked to be 1000..3000 × −7000..−2000 at y 0 before the change) with the frame hole 500..3500 × −7500..−1500, plus a 20-unit overlap onto the frame so there is no seam. It also updates the model-table bbox.
 - **Rebuild:** `stage_layout.py 25`, `stage_water.py build 25`, `stage_cells.py build`, `stage_logic.py files 25`.
@@ -270,7 +270,7 @@ Static work only. Scratch scripts are in the session scratchpad `deck/` (`board.
 - **Unchanged:** both BurnedCells, NoEnter, both SlopeCells, step/step2, Opl2w, ModelR, FloodRise, the g1t files and the SDF. BurnedCell is unchanged because the dilated bits 1 and 2 already covered the gap and the wall cells.
   - Cover check: in both BurnedCells, 2,728 floor cells have bit 1 and 2,245 cells have bit 2. 0 are missing.
 - **Validates passed:**
-  - `stage_decks.py validate 25`: only wall 4 is left, and 0 of 4 × 28,800 samples over each frame hole lack a floor at deck height.
+  - `stage_decks.py validate 25`: only wall 4 is left (since 6: none), and 0 of 4 × 28,800 samples over each frame hole lack a floor at deck height.
   - `ps2_props.py validate 25`: 9,399 checks, 0 failed.
   - `stage_gimmick.py validate 25`: 12/12, so the floodgate is unaffected.
   - `stage_layout.py gates` (14 right) and `camps`.
@@ -288,6 +288,13 @@ Static work only. Scratch scripts are in the session scratchpad `deck/` (`board.
 - **`alg26` is left as the PS2 grid.**
   - Its walk grid (sec 1) is free on all 1,408 deck cells outside the cabin, the old gap included, because the PS2 had floor there. It blocks only the 384 cabin cells.
   - The cabin is a walled dead end, and the PS2 also blocks it.
+
+**6. Wall 4 removed (2026-12-26).** Play test: "not every part of the boats is accessible, especially from Cao Cao's side".
+- **Cause.** Wall 4 (PS2 group 968, (68500, 45000)) faces the south-east shore. It stood across the only plank from Cao Cao's side to deck 4. The decks could be reached from the west pier only.
+- **What the PS2 did [open].** Records 8 and 9 both close the AI link 84-22, although the area file has it open (2 / 2). Whether the wall itself ever opened was not found in the ELF. For opening: ev34 waits until the player is off the square in front of each of the four walls, (68, 44) included. The stock PC maps 12 and 13 dropped all seven walls of this kind. So this may be freer than the PS2.
+- **Fix.** Group 968 joins `DECKS[25]['drop_groups']`. The link for the AI stays as it is.
+- **Flood fill** from (66500, 41000), limited to that shore, the plank and deck 4: player on foot 0 points before, 12,034 after; on a horse 0 / 11,121; soldiers 12,682 both times. Nobody ends in the basin.
+- **What stays closed, as on Chi Bi:** the cabin (its door is a player-only wall) and the strip outside the railings. The reachable part of a deck has the same shape as on the stock ships of S07. The PS2 blocks the strip too; behind it is the 1,150 drop without a way out.
   - The AI grid (sec 0) blocks 648 of the deck cells, as on the PS2.
 
 ## 5. Issues 2 and 3 — bases and ships on the minimap [high for the cause]
@@ -405,7 +412,7 @@ Corrections to the design below:
 | # | Fix | Owner | Overlap / status |
 |---|---|---|---|
 | 1 | Install the S26 gimmick records (`install_new_maps.py --install --gimmicks=26`) and test the floodgate → ev41 → ev49 chain in game. Route: clear the enemies around all three generals (or defeat them), wait for the fleet (msg 14), then break the gate. The flood follows at once in solo play | User test (data built) | **Floodgate work, 38d4ff5.** No new work. The wipe-out (§3) comes with it |
-| 2 | Ships: **built** (§4 "Deck pass" 3 and 5). The cells are cleared on the fully floored deck cells; the player-only walls 1-3 (model 100) are removed and wall 4 is kept; the cabin plate (model 116) is widened over the 500-unit gap. Deviation from the PS2: boarding is open from the start, not only from ev34 to ev49 | `stage_cells.py`, `stage_decks.py` (via `stage_layout`) | Needs an in-game test (§4 "Deck pass" 4). Any layout rerun applies it automatically; follow it with the §16.7 order |
+| 2 | Ships: **built** (§4 "Deck pass" 3 and 5). The cells are cleared on the fully floored deck cells; the player-only walls 1-3 (model 100) are removed, and since 2026-12-26 wall 4 as well ("Deck pass" 6); the cabin plate (model 116) is widened over the 500-unit gap. Deviation from the PS2: boarding is open from the start, not only from ev34 to ev49 | `stage_cells.py`, `stage_decks.py` (via `stage_layout`) | Needs an in-game test (§4 "Deck pass" 4). Any layout rerun applies it automatically; follow it with the §16.7 order |
 | 3 | Base glyphs on the minimap: atlas glyphs in mm26.lzp, row n_base = 9, rect and position entries (§5, option a or b) | DLL (`ps2maps.cpp`) and data (`minimap.py`) | **BUILT 2026-12-18 for maps 24-28** (`ps2_maps.md` §19, option b). Needs the new DLL and the reinstalled `mmNN.lzp` (`install_new_maps.py --install`) |
 | 4 | Confirm capture and garrison in game (capture base 3 or 5; also bonus ev76/ev78) | User test | None |
 | 5 | Optional: a ships / flood glyph on the minimap (gimmick glyph, bit 0 is already toggled by records 6/7) | DLL and data | Uses the records of the floodgate work |

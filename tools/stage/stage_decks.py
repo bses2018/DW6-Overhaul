@@ -4,13 +4,15 @@ Static, standard library only. Nothing is written under `DW6 PC/`.
 
     python stage_decks.py validate [K]     check the built S##-Opl2 / Coll of map K (default 25)
 
-1. Player-only walls. The PS2 kind-33 groups 965-967 pair with stock S07 model 168, a 1,000 x 2,100 Coll quad of type
+1. Player-only walls. The PS2 kind-33 groups 965-968 pair with stock S07 model 168, a 1,000 x 2,100 Coll quad of type
    240. That type's row +0x38 = 1 makes the wall loop (FUN_004b17c0, 0x4b1b65) apply it only to class 1 walkers: players
    on foot or mounted (unit vtable +0x108). They stand across the pier / plank routes onto the docked ships. On the PS2
    they sit on the area26 links that gimmick records 8 / 9 close at ev0 and ev49 and reopen at ev34. The PC never
    switches them, because FUN_005299f0 only rewrites the link bytes, so the player could never board.
-   Fix: drop those three placements. Boarding is then open all battle, which is looser than the PS2 (ev34 to ev49).
-   Group 968 stays: its link (84-22) is closed in both records.
+   Fix: drop those placements. Boarding is then open all battle, which is looser than the PS2 (ev34 to ev49).
+   Group 968, the plank from Cao Cao's shore to deck 4, was kept until 2026-12-26 because its link (84-22) is closed in
+   both records. That link is for the AI only; the wall made the ships unreachable from Cao Cao's side (tong_gate.md 4,
+   "Deck pass" 6).
 2. Floor gap. The PC deck Coll (S07 model 140, part type 159) is a frame with a hole of local x 500..3500,
    z -7500..-1500. Stock Chi Bi fills that hole with raised terrain. The PS2 deck's hole is the smaller
    1000..3000 x -7000..-2000, filled exactly by the PS2 plate (kind-27 groups 957-960, converted, type 240). So on
@@ -27,7 +29,7 @@ sys.path.insert(0, HERE)
 PLATE_OVERLAP = 20.0
 DECKS = {
     25: {
-        'drop_groups': (965, 966, 967),          # PS2 kind-33 player-only walls on links 57-80, 59-80, 59-86
+        'drop_groups': (965, 966, 967, 968),     # PS2 kind-33 player-only walls on links 57-80, 59-80, 59-86, 84-22
         'wall_kind': 33,
         'wall_src': (7, 168),                     # their pairing: stock S07 model 168 (type 240)
         'plate_groups': (957, 958, 959, 960),     # PS2 kind-27 cabin plates (one converted model)
@@ -102,7 +104,7 @@ def apply_placed(k, pm, placed, stats):
 
 # ---------------------------------------------------------------- validate
 def validate(k=25):
-    """Check the built files: the walls gone (but group 968's kept), the plate's Coll = hole + overlap, and no
+    """Check the built files: the boarding walls gone, the plate's Coll = hole + overlap, and no
     floorless point inside any type-159 deck frame's hole at deck height."""
     import pc_stage
     import stage_cells as SC
@@ -129,6 +131,7 @@ def validate(k=25):
     dropped = {(round(pm.groups[g]['pos'][0]), round(pm.groups[g]['pos'][2])) for g in DECKS[k]['drop_groups']}
     kept = {(round(g['pos'][0]), round(g['pos'][2])) for gi, g in enumerate(pm.groups)
             if g['kind'] == DECKS[k]['wall_kind'] and gi not in DECKS[k]['drop_groups']}
+    # the walls of stage_walls.py stand at the map's entrances, never here
     if any((x, z) in dropped for x, z, _ in walls):
         fails.append('a dropped wall is still placed')
     if not kept <= {(x, z) for x, z, _ in walls}:

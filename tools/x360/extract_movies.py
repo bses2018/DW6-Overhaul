@@ -1,8 +1,8 @@
 """Copy the Xbox 360 FMV files into the PC game's mods\\movie folder.
 
 The 360 disc carries the same 192 movieNNN.wmv files as the PC release, but at
-1280x720 throughout (PC: mostly 1024x576), 2-5x the video bitrate (WMV3/VC-1)
-and 5.1 WMA Pro audio. The overhaul DLL plays mods\\movie\\movieNNN.wmv in
+1280x720 and 60 frames a second (PC: mostly 1024x576 at 30), a somewhat higher
+bitrate (WMV3/VC-1) and 5.1 WMA Pro audio. The overhaul DLL plays mods\\movie\\movieNNN.wmv in
 place of movie\\movieNNN.wmv (src/game/movies.cpp).
 
     python tools/x360/extract_movies.py "Dynasty Warriors 6 Xbox 360.iso" "DW6 PC"

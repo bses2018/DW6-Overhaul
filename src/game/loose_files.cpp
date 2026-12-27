@@ -36,6 +36,9 @@
 // mods\sound\se_jp\{seidx.bin,se.bin} (UseJapaneseSoundBank) stands in for the
 // sound/se/ entries: the battle shouts and grunts. It is never larger than the
 // stock bank, so it sits in place and uses none of the space past the BIN end.
+//
+// mods\tests\orochi_chain\<path> replaces the entry <path> (and any normal loose file for it) while [Tests]
+// test_orochi_chain=1; the rest of mods\tests\ is ignored.
 
 #include <windows.h>
 
@@ -85,6 +88,7 @@ constexpr uint64_t kVirtualLimit = 0xFFFFF800;
 std::vector<Override> g_overrides;  // sorted by start; immutable once patched
 std::vector<std::filesystem::path> g_virtual_paths;  // by virtual id
 std::vector<std::pair<uint32_t, uint32_t>> g_virtual_ranges;  // by virtual id: offset, size (0 = unplaced)
+std::vector<void (*)()> g_when_opened;
 std::once_flag g_patch_once;
 std::once_flag g_hooks_once;
 bool g_patched = false;
@@ -118,6 +122,9 @@ void ScanMods() {
 
   const bool jp_voices = UseJapaneseVoices();
   const bool jp_shouts = UseJapaneseSoundBank();
+  constexpr std::wstring_view kTestDir = L"tests/orochi_chain/";
+  const bool test_chain = config::Get().test_orochi_chain != 0;
+  std::vector<Override> test_files;
   std::unordered_map<std::wstring, uint32_t> by_name;
   const auto* names = reinterpret_cast<const char* const*>(addr::LinkNameTable);
   for (uint32_t i = 0; i < addr::LinkEntryCount; ++i) {
@@ -129,10 +136,19 @@ void ScanMods() {
   for (auto it = std::filesystem::recursive_directory_iterator(root, ec);
        !ec && it != std::filesystem::recursive_directory_iterator(); it.increment(ec)) {
     if (!it->is_regular_file(ec)) continue;
-    const auto rel = NormalizeKey(std::filesystem::relative(it->path(), root, ec).wstring());
+    auto rel = NormalizeKey(std::filesystem::relative(it->path(), root, ec).wstring());
+    bool test_file = false;
+    if (rel.rfind(L"tests/", 0) == 0) {
+      if (!test_chain || rel.rfind(kTestDir, 0) != 0) continue;
+      rel.erase(0, kTestDir.size());
+      test_file = true;
+    }
     if (rel.rfind(L"movie/", 0) == 0) continue;  // mods\movie is handled by movies.cpp
     if (rel.rfind(L"ps2/", 0) == 0) continue;    // mods\ps2 holds virtual files (ps2content.cpp)
     if (rel.rfind(L"guests/", 0) == 0) continue;  // the same for added officers (slot42_content.cpp)
+    if (rel.rfind(L"movesets/", 0) == 0) continue;  // the same for moveset sets (movesets.cpp)
+    if (rel.rfind(L"mythic/", 0) == 0) continue;    // and for the looks of mythic weapons (mythic_weapons.cpp)
+    if (rel.rfind(L"outfits/", 0) == 0) continue;   // mods\outfits: own bodies, read by path (outfit_files.cpp)
     if (rel.rfind(L"textures/", 0) == 0) continue;  // mods\textures: D3D9 replacements (texture_replace.cpp)
     if (rel.rfind(L"renbu_aura/", 0) == 0) continue;  // mods\renbu_aura: the same, for [Quality] renbu_aura=2
     if (rel.rfind(L"bgm/", 0) == 0) continue;    // mods\bgm: the 43-stream BGM pack, opened by path (ps2content.cpp)
@@ -150,8 +166,15 @@ void ScanMods() {
       LOG("mods: %ls has an unusable size - ignored", rel.c_str());
       continue;
     }
-    g_overrides.push_back({found->second, 0, static_cast<uint32_t>(size), it->path()});
+    (test_file ? test_files : g_overrides)
+        .push_back({found->second, 0, static_cast<uint32_t>(size), it->path()});
   }
+  for (auto& t : test_files) {
+    std::erase_if(g_overrides, [&t](const Override& o) { return o.index == t.index; });
+    LOG("mods: test_orochi_chain: entry %u <- %ls", t.index, t.path.c_str());
+    g_overrides.push_back(std::move(t));
+  }
+  if (test_chain && test_files.empty()) LOG("mods: test_orochi_chain is on, but mods\\tests\\orochi_chain has no file");
 
   // Japanese banks: the same entries, served from mods\sound\voice_jp\ (dialogue) and mods\sound\se_jp\ (shouts).
   struct JapaneseFile {
@@ -247,6 +270,7 @@ void PatchTable(HANDLE bin) {
   g_patched = true;
   LOG("mods: %zu LINKDATA override(s) active, %llu MB of address space left", g_overrides.size(),
       cursor < kVirtualLimit ? (kVirtualLimit - cursor) >> 20 : 0ull);
+  for (void (*call)() : g_when_opened) call();
 }
 
 bool IsBinHandle(HANDLE h) {
@@ -414,6 +438,8 @@ int RegisterVirtualFile(const std::wstring& path) {
 }
 
 bool VirtualFilesPlaced() { return g_patched; }
+
+void OnArchiveOpened(void (*call)()) { g_when_opened.push_back(call); }
 
 bool VirtualFileRange(int id, uint32_t* offset, uint32_t* size) {
   if (!g_patched || id < 0 || id >= static_cast<int>(g_virtual_ranges.size())) return false;

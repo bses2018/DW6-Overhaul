@@ -45,6 +45,9 @@ FAMILIES = [
     # ps2maps.cpp serves the donor's own entries, which only match an SDF built against the donor's blend maps.
     ('stage/ground/stage%02d.g1t', False),
     ('stage/ground/stage%02dlow.g1t', False),
+    # mountains on the horizon (tools/stage/horizon.py): both files or none
+    ('stage/ground/stage%02dfar.sdf', False),
+    ('stage/ground/stage%02dfar.g1t', False),
     ('stage/obj/S%02d-Opl2.bin', True),
     ('stage/obj/S%02d-Opl2w.bin', False),
     ('stage/obj/S%02d-Coll.bin', True),

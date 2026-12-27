@@ -1,0 +1,31 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+#include <winuser.h>
+1 RT_MANIFEST "launcher.manifest"
+// The fallback when a font of Windows is missing (SIL OFL 1.1, tools/fonts/OFL-VarelaRound.txt).
+101 RCDATA "../../tools/fonts/VarelaRound-Regular.ttf"
+
+1 VERSIONINFO
+FILEVERSION 1,0,0,0
+PRODUCTVERSION 1,0,0,0
+FILEOS 0x40004
+FILETYPE 0x1
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904b0"
+        BEGIN
+            VALUE "CompanyName", "DW6 Overhaul"
+            VALUE "FileDescription", "DW6 Overhaul Launcher"
+            VALUE "FileVersion", "1.0.0"
+            VALUE "InternalName", "DW6Launcher"
+            VALUE "OriginalFilename", "DW6Launcher.exe"
+            VALUE "ProductName", "DW6 Overhaul"
+            VALUE "ProductVersion", "1.0.0"
+            VALUE "Comments", "No game files included. Not affiliated with KOEI TECMO GAMES."
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END

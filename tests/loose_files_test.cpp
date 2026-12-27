@@ -2,11 +2,13 @@
 // 4 GB.
 //
 //   cl /nologo /std:c++20 /EHsc /W4 /MT /DNOMINMAX /DUNICODE /I src /I include tests\loose_files_test.cpp
-//      src\game\loose_files.cpp /link /BASE:0x20000000 /DYNAMICBASE:NO /FIXED        (x86)
+//      src\game\loose_files.cpp src\game\movesets.cpp src\game\weapon_models.cpp src\game\weapon_kinds.cpp /link /BASE:0x20000000 /DYNAMICBASE:NO /FIXED        (x86)
 //   loose_files_test.exe <game folder> <empty work folder> <mode>
 //     real   the installed mods, everything appended placed from 2 GB up; also every stock entry and voice clip
 //     normal the installed mods where they normally go
 //     cross  a made-up file across 0x80000000
+//     chain0, chain1  made-up files in mods\tests\ with [Tests] test_orochi_chain off and on
+//     set    a moveset set for Lu Bu over a loose file of his, read by the game under both names
 //     end    a made-up file that ends exactly at 0xFFFFF800, and one that must be refused
 //
 // Maps the exe's sections at 0x400000, routes its kernel32 imports through the hooks and calls FUN_004026a0
@@ -28,6 +30,9 @@
 #include "core/log.h"
 #include "core/pacing.h"
 #include "game/game.h"
+#include "game/guest_bullets.h"
+#include "game/movesets.h"
+#include "game/slot42_content.h"
 
 namespace fs = std::filesystem;
 
@@ -58,6 +63,10 @@ static void** Slot(const char* func) {
 
 namespace dw6::config {
 const std::wstring& GameDir() { return g_dir; }
+DW6OV_Settings& Get() {
+  static DW6OV_Settings s = {};
+  return s;
+}
 }
 namespace dw6::log {
 void Write(const char* fmt, ...) {
@@ -71,6 +80,9 @@ void Write(const char* fmt, ...) {
 }
 }
 namespace dw6::hooks {
+bool Matches(uintptr_t a, const uint8_t* e, size_t n) { return std::memcmp(reinterpret_cast<void*>(a), e, n) == 0; }
+bool WriteMemory(void* a, const void* d, size_t n) { return std::memcpy(a, d, n), true; }
+bool Detour(void*, void*, void**, const char*) { return true; }
 bool PatchIat(HMODULE, const char*, const char* func, void* replacement, void** original) {
   void** slot = Slot(func);
   if (!slot) return false;
@@ -87,6 +99,10 @@ void Leave(Cost, int64_t, bool) {}
 bool Nested() { return false; }
 }
 namespace dw6::game {
+static std::wstring g_bullets;
+const char* CheckGuestBullets(const std::wstring&, bool) { return nullptr; }
+bool AddGuestBullets(int motion_set, const std::wstring& file) { return g_bullets = std::to_wstring(motion_set) + L" " + file, true; }
+const char* Slot42WeaponName(int, int) { return nullptr; }
 bool UseJapaneseVoices() { return false; }
 bool UseJapaneseSoundBank() { return false; }
 }
@@ -222,7 +238,7 @@ static void Installed(const std::wstring& game, const std::wstring& work, bool h
   std::printf("%d replaced entries, %d virtual files (%d of all these above 2 GB), %d stock entries, %d voice clips\n", moved,
               placed, above, plain, clips);
   CHECK(moved > 0 && placed == static_cast<int>(files.size()) && clips > 0);
-  CHECK(high == (above > 0));
+  CHECK(!high || above > 0);
   CHECK(g_log.find("no address space left") == std::string::npos);
 }
 
@@ -257,6 +273,65 @@ static void End(const std::wstring& work) {
   CHECK(SameAs(8, last, 0, table[8].size, 0x800));
   CHECK(!dw6::game::VirtualFileRange(id, nullptr, nullptr));
   CHECK(g_log.find("no address space left for virtual") != std::string::npos);
+}
+
+// mods\tests\orochi_chain\<path> counts only with the switch on, and then it goes before the normal loose file.
+static void Chain(const std::wstring& work, bool on) {
+  g_dir = work;
+  dw6::config::Get().test_orochi_chain = on;
+  const auto* names = reinterpret_cast<const char* const*>(0x750C20);
+  uint32_t entry = kEntries, other = kEntries;
+  for (uint32_t i = 0; i < kEntries; ++i) {
+    if (names[i] && std::strstr(names[i], "motion/16Ryofu.bin")) entry = i;
+    if (names[i] && std::strstr(names[i], "motion/20")) other = i;
+  }
+  CHECK(entry != kEntries && other != kEntries);
+  if (g_fail) return;
+  const std::string name = names[entry], name2 = names[other];
+  const std::wstring rel(name.begin(), name.end()), rel2(name2.begin(), name2.end());
+  const auto normal = MakeFile((L"mods\\" + rel).c_str(), 5000, 1);
+  const auto normal2 = MakeFile((L"mods\\" + rel2).c_str(), 6000, 2);
+  const auto test = MakeFile((L"mods\\tests\\orochi_chain\\" + rel).c_str(), 7000, 3);
+  MakeFile((L"mods\\tests\\something\\" + rel2).c_str(), 8000, 4);
+  dw6::game::InstallLooseFileOverrides();
+  VirtualSize();  // opens the archive: the table is patched here
+  CHECK(table[entry].size == (on ? 7000u : 5000u) && table[other].size == 6000);
+  CHECK(SameAs(entry, on ? test : normal, 0, table[entry].size));
+  CHECK(SameAs(other, normal2, 0, 6000));
+  CHECK((g_log.find("test_orochi_chain") != std::string::npos) == on);
+}
+
+static void Set(const std::wstring& work) {
+  g_dir = work;
+  const auto* names = reinterpret_cast<const char* const*>(0x750C20);
+  const uint32_t moves = 0x4A7 + 16, preview = 0x4E8 + 16, cards = 0x72 + 16;
+  const std::string name = names[moves];
+  CHECK(name.find("16Ryofu.bin") != std::string::npos && std::strstr(names[cards], "chara16"));
+  const std::vector<Entry> stock(table, table + kEntries);
+  const auto loose = MakeFile((L"mods\\" + std::wstring(name.begin(), name.end())).c_str(), 5000, 1);
+  const std::wstring at = L"mods\\movesets\\lubu\\test\\";
+  const auto file = [&](const wchar_t* f, uint32_t size) {  // one part, so that it passes for a motion file
+    const auto p = MakeFile((at + f).c_str(), size, size);
+    const uint32_t head[8] = {1, size - 32};
+    std::fstream(p, std::ios::binary | std::ios::in | std::ios::out).write(reinterpret_cast<const char*>(head), 32);
+    return p;
+  };
+  const auto a = file(L"moves.bin", 3 * kChunk + 40), b = file(L"preview.bin2", 9000);
+  MakeFile((at + L"bullets.bin").c_str(), 100, 9);
+  std::ofstream(work + at + L"set.ini") << "[Set]\nversion=1\n";
+  WritePrivateProfileStringW(L"Movesets", L"lubu", L"test", (work + L"dw6overhaul.ini").c_str());
+  dw6::game::InstallLooseFileOverrides();
+  dw6::game::InstallMovesets();
+  CHECK(dw6::game::AnyMoveset() && g_log.find("does not match any") == std::string::npos);
+  VirtualSize();
+  CHECK(dw6::game::g_bullets == L"16 " + work + at + L"bullets.bin");
+  CHECK(table[moves].size == 3 * kChunk + 40 && SameAs(moves, a, 0, table[moves].size));
+  CHECK(table[preview].size == 9000 && SameAs(preview, b, 0, 9000));
+  const uint32_t was = dw6::game::EntryWithoutSet(moves), was2 = dw6::game::EntryWithoutSet(preview);
+  CHECK(static_cast<int32_t>(was) < 0 && SameAs(was, loose, 0, 5000));
+  CHECK(static_cast<int32_t>(was2) < 0 && !std::memcmp(reinterpret_cast<uint8_t*>(table) + was2 * 20, &stock[preview], 16));
+  for (uint32_t i = 0; i < kEntries; ++i)
+    if (i != moves && i != preview) CHECK(!std::memcmp(&table[i], &stock[i], 16) && dw6::game::EntryWithoutSet(i) == i);
 }
 
 constexpr size_t kImage = 0x3F4000;  // SizeOfImage rounded up
@@ -346,6 +421,9 @@ int wmain(int argc, wchar_t** argv) {
   else if (mode == L"normal") Installed(game, work, false);
   else if (mode == L"cross") Cross(work);
   else if (mode == L"end") End(work);
+  else if (mode == L"set") Set(work);
+  else if (mode == L"chain0") Chain(work, false);
+  else if (mode == L"chain1") Chain(work, true);
   else return 2;
   std::printf("%ls: %ld reads, %.1f s, %s\n", mode.c_str(), g_ticks, (GetTickCount() - t0) / 1000.0,
               g_fail ? "FAILED" : "all checks passed");

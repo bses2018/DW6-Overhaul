@@ -449,11 +449,11 @@ def check_ffmpeg(arg=None):
 
 def gpu_tools(release_dir=REPO):
     """(dw6tex.exe, realesrgan-ncnn-vulkan.exe) or Nones: what tools/upscale needs for a local GPU run."""
-    tex = os.environ.get('DW6TEX') or next((p for p in (os.path.join(release_dir, 'bin', 'dw6tex.exe'),
+    tex = os.environ.get('DW6TEX') or next((p for p in (os.path.join(release_dir, 'DW6 Overhaul.exe'),     # has the tool built in
                                                         os.path.join(release_dir, 'build', 'x86', 'Release', 'dw6tex.exe'))
                                             if os.path.isfile(p)), None)
-    esr = os.environ.get('DW6_ESRGAN') or next((p for p in (os.path.join(release_dir, 'external', 'realesrgan',
-                                                                         'realesrgan-ncnn-vulkan.exe'),)
+    esr = os.environ.get('DW6_ESRGAN') or next((p for p in (os.path.join(release_dir, *folder, 'realesrgan-ncnn-vulkan.exe')
+                                                              for folder in (('bin', 'realesrgan'), ('external', 'realesrgan')))
                                                 if os.path.isfile(p)), None)
     return tex if tex and os.path.isfile(tex) else None, esr if esr and os.path.isfile(esr) else None
 
@@ -463,14 +463,10 @@ def check_gpu():
     tex, esr = gpu_tools()
     c.info.update(dw6tex=tex, esrgan=esr)
     if not tex:
-        return c.fail('dw6tex.exe not found: download it from %s (a separate file, not in the zip) and put it in '
-                      '%s, or build it in a checkout (`cmake --build build/x86 --config '
-                      'Release --target dw6tex`), or set DW6TEX' % ('https://github.com/bses2018/DW6-Overhaul/releases', os.path.join(REPO, 'bin')))
+        return c.fail('"DW6 Overhaul.exe" is not in %s: unzip the download again (in a checkout, build dw6tex or set DW6TEX)' % REPO)
     if not esr:
-        return c.fail('realesrgan-ncnn-vulkan.exe not found: unpack realesrgan-ncnn-vulkan (with its models folder) '
-                      'into %s, or set DW6_ESRGAN; see docs/re/texture_upscale.md'
-                      % os.path.join(REPO, 'external', 'realesrgan'))
-    return c.good('dw6tex.exe + Real-ESRGAN found (the run takes hours on a modern GPU)')
+        return c.fail('Real-ESRGAN is not there yet: the page HD pack (dw6manager hd) downloads it')
+    return c.good('Real-ESRGAN found')
 
 
 RESHADE_URL = 'https://reshade.me/#download'

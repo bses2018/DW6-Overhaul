@@ -6,9 +6,18 @@
 #include "core/hooks.h"
 #include "core/log.h"
 #include "core/pacing.h"
+#include "core/restart.h"
+#include "game/battle_memory.h"
+#include "game/battle_sound.h"
 #include "game/game.h"
+#include "game/movesets.h"
+#include "game/music_menu.h"
+#include "game/full_stats.h"
+#include "game/mythic_weapons.h"
+#include "game/officer_texts.h"
 #include "game/ps2content.h"
 #include "game/slot42.h"
+#include "game/slot42_voice.h"
 #include "gfx/d3d9_hooks.h"
 #include "input/gamepad.h"
 #include "input/xinput_bridge.h"
@@ -16,6 +25,7 @@
 namespace {
 
 void Startup() {
+  dw6::restart::WaitForOther();  // before anything reads or writes a file of the other copy
   // DW6 is not DPI-aware: on a scaled desktop Windows would report a shrunken
   // screen (2560x1440 at 150% -> 1707x960) and bitmap-stretch the game. Opt in
   // before the game creates its window so "Native" really is native.
@@ -40,6 +50,7 @@ void Startup() {
     dw6::game::InstallFrameInterp();
     dw6::game::InstallPs2Roster();
     dw6::game::InstallPs2WeaponNames();
+    dw6::game::InstallMovesets();  // before InstallSlot42
     dw6::game::InstallVoiceBank();
     dw6::game::InstallUnitListWatch();
     dw6::game::InstallPs2Maps(dw6::config::Get().ps2_maps);  // before ps2content: Ps2MapPlayable
@@ -47,8 +58,21 @@ void Startup() {
     dw6::game::InstallPs2Battles(dw6::config::Get().ps2_maps);
     dw6::game::InstallPs2Content();
     dw6::game::InstallSlot42();  // follows the save hooks of roster.cpp and ps2content.cpp
+    dw6::game::InstallOfficerTexts();
+    dw6::game::InstallMovesetSounds(dw6::game::InstallSetSounds);  // after InstallSlot42, before InstallBattleSound
+    dw6::game::InstallBattleSound();
     dw6::game::InstallPs2Hits(dw6::config::Get().ps2_content);
+    dw6::game::InstallExtraOutfits();
+    dw6::game::InstallEvolvedAura();  // after InstallRenbuMusou
+    dw6::game::InstallLifeBars();
+    dw6::game::InstallKingHorses();
+    dw6::game::InstallMythicWeapons();  // after InstallSlot42
+    dw6::game::InstallFullStats();
+    dw6::game::InstallChallenges();
+    dw6::game::InstallMusicMenu();  // after InstallPs2Content: the list follows the music pack
+    dw6::game::InstallFeatureTests();
     dw6::game::InstallEngineFixes();
+    dw6::game::InstallBattleMemory();
     dw6::game::InstallLoadingPatches();  // after framerate.cpp's Sleep / WaitForSingleObject hooks
   } else {
     LOG("game-specific patches disabled; only generic D3D9/input features are active");
@@ -69,6 +93,7 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID reserved) {
         dw6::hooks::Shutdown();
       } else {
         dw6::gamepad::Abandon();
+        dw6::log::Finish();
       }
       break;
   }

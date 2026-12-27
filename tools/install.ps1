@@ -24,7 +24,7 @@ $files = @{
 
 if ($Uninstall) {
   $names = @($files.Keys)
-  if ($Purge) { $names += "dw6overhaul.ini", "dw6overhaul.log" }
+  if ($Purge) { $names += "dw6overhaul.ini", "dw6overhaul_music.ini", "dw6overhaul.log" }
   foreach ($name in $names) {
     $path = Join-Path $GameDir $name
     if (Test-Path $path) { Remove-Item $path; Write-Host "removed $name" }

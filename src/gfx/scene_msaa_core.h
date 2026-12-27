@@ -202,7 +202,9 @@ class Core {
   }
 
   // ---- the game's calls, from the hooks ----
+  // Code that notes what is bound and puts it back names the multisampled pair during a pass: that means S and D.
   HRESULT OnSetRenderTarget(IDirect3DDevice9* dev, DWORD index, IDirect3DSurface9* surf) {
+    if (in_pass_ && index == 0 && surf && surf == ms_) surf = scene_rt_;
     if (index != 0) {
       if (in_pass_ && surf && cur_ms_) Abort(dev, "a second render target was bound during the scene");
       const HRESULT hr = api.SetRenderTarget(dev, index, surf);
@@ -243,6 +245,7 @@ class Core {
   }
 
   HRESULT OnSetDepthStencilSurface(IDirect3DDevice9* dev, IDirect3DSurface9* surf) {
+    if (in_pass_ && surf && surf == msd_) surf = scene_ds_;
     if (!in_pass_ || !cur_ms_) {
       const HRESULT hr = api.SetDepthStencilSurface(dev, surf);
       if (SUCCEEDED(hr)) {

@@ -50,7 +50,7 @@ typedef struct DW6OV_Settings {
 
   /* HDR (consumed by the RenoDX addon) */
   uint32_t hdr_enabled;     /* 0/1 */
-  float hdr_peak_nits;      /* 400..10000 */
+  float hdr_peak_nits;      /* 400..4000 */
   float hdr_paper_white_nits; /* 80..500 */
   float hdr_ui_nits;        /* reserved: DW6 draws HUD and scene into one buffer, so the HUD uses paper white */
 
@@ -117,8 +117,38 @@ typedef struct DW6OV_Settings {
   uint32_t scene_msaa;           /* multisampling of the 3D battle view: 0 off, 2, 4, 8 (`msaa` above only edits a back buffer the game never multisamples) */
   /* guest characters, appended (game/slot42.cpp; all three apply at the next game start) */
   uint32_t menghuo;                 /* 1: Meng Huo is a playable officer; needs his files (installer, Mods tab) */
-  uint32_t menghuo_level50;         /* 1: he is level 50 with every skill; save_guests.dat keeps what he has earned */
+  uint32_t menghuo_level50;         /* unused since the save editor of the launcher; kept so that the fields after it stay in place */
   uint32_t menghuo_unlock_in_battle; /* 1: he is unlocked by a target of Han Zhong (Shu side), 0: there right away */
+  /* tests of planned features, appended (game/feature_tests.cpp); all off by default */
+  uint32_t test_orochi_chain;       /* 1: Lu Bu's square chain is Orochi's (mods\tests\orochi_chain); next game start */
+  uint32_t test_true_horse;         /* 1-9: the next won battle brings this True king horse (1 Red Hare, 2 Hex Mark, 3 Shadow Runner,
+                                       4 Ebon, 5 Dapple, 6 Auburn, 7 Frost, 8 Demonic Red Hare, 9 Matsukaze), once; it is saved like any other horse; live */
+  uint32_t test_mythic_weapon;      /* 1: the next won battle brings the officer's mythic weapon of Chaos, once; it is saved like any other weapon; live */
+  uint32_t test_zhao_yun_body;      /* unused since extra_outfits; kept so that the fields after it stay in place */
+  /* outfits 3-9 from mods\outfits (game/extra_outfits.cpp), appended; the choice is in save_outfits.dat */
+  uint32_t extra_outfits;           /* 1: the outfit button also goes through them; on: next game start, off: live */
+  uint32_t outfit_unlock;           /* outfits open at 0: level 1, 5, 10, 15, 20, 25, 30, 40, 50 (by number), 1: once, 2: 25 */
+  uint32_t evolved_aura;            /* aura of a player in outfit 8 (evolved): 0 off, 1 lightning, 2 energy flames, 3 both; live */
+  uint32_t keep_life_bars;          /* 1: the button that hides names and life bars does nothing; live */
+  uint32_t orochi;                  /* 1: Orochi is a playable officer; needs his files, made from Warriors Orochi 3 Ultimate; next game start */
+  uint32_t guests_level50;          /* unused since the save editor, as menghuo_level50 */
+  uint32_t jiangwei;                /* 1: Jiang Wei is a playable officer; needs his files, made from the player's own games; next game start */
+  uint32_t daqiao;                  /* 1: the same for Da Qiao */
+  uint32_t evolved_aura_when;       /* evolved_aura shows 0: always, 1: with a full Musou gauge, in a Musou attack, while a Tome runs; live */
+  /* the same as orochi for six more officers, appended; next game start */
+  uint32_t orochix;                 /* Orochi X */
+  uint32_t daji;                    /* Da Ji */
+  uint32_t kiyomori;                /* Kiyomori Taira */
+  uint32_t wukong;                  /* Sun Wukong */
+  uint32_t tadakatsu;               /* Tadakatsu Honda */
+  uint32_t keiji;                   /* Keiji Maeda */
+  /* rewards of won battles, appended (game/challenges.cpp, docs/re/challenges.md); live */
+  uint32_t challenges;              /* 1: a hard personal stage brings an officer the mythic weapon or a True king horse */
+  uint32_t transform;               /* in outfit 1 or 2 the officer turns into his evolved look: 0 never, 1 during a Musou attack, 2 also while a Tome runs, 3 called up: the Musou button with a full gauge, a second press is the attack; switching on: next game start, off: at once */
+  uint32_t transform_level;         /* the level an officer needs for it, 0: none; next battle */
+  uint32_t test_full_stats;         /* 1: life, Musou, attack and defence of the players' officers are 1,000 (the planned reward for Master;
+                                       game/full_stats.cpp). Nothing is saved; live, in a battle from the next one on */
+  uint32_t music_menu;              /* 1: a list on the loading screen chooses the music of the battle (game/music_menu.cpp); on: next game start, off: the next battle */
 } DW6OV_Settings;
 
 typedef uint32_t(__cdecl* PFN_DW6OV_GetApiVersion)(void);

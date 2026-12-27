@@ -16,6 +16,12 @@ inline void OnSetTexture(IDirect3DDevice9* dev, IDirect3DBaseTexture9* tex) {
   if (g_active) OnSetTextureSlow(dev, tex);
 }
 
+// The engine's device, and everything the engine has queued sent to it. False while it cannot draw. Both functions of the
+// game that this uses are checked once.
+IDirect3DDevice9* EngineDevice();
+bool SyncEngine();
+bool EngineIsKnown();
+
 // One line for the settings menu, or an empty string while the setting is off.
 void Status(char* out, size_t size);
 

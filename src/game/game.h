@@ -60,6 +60,8 @@ int RegisterVirtualFile(const std::wstring& path);
 bool VirtualFileRange(int id, uint32_t* offset, uint32_t* size);
 // True once the BIN was opened and virtual files were placed (or refused for lack of space).
 bool VirtualFilesPlaced();
+// `call` runs once, when the virtual files have their places and before the game reads anything from the archive.
+void OnArchiveOpened(void (*call)());
 // Play <game>\mods\movie\movieNNN.mp4 or .wmv in place of movie\movieNNN.wmv (movies.cpp).
 void InstallMovieOverrides();
 // Shadow map size and other quality ceilings (quality.cpp).
@@ -121,6 +123,24 @@ void InstallPs2Battles(uint32_t stage);
 void InstallPs2Hits(uint32_t stage);
 // Renbu aura on/off ([Quality] renbu_aura, renbu_aura.cpp); live, read every frame.
 void InstallRenbuAura();
+// Up to nine outfits per officer ([Content] extra_outfits, outfit_unlock; extra_outfits.cpp, outfit_diamonds.cpp,
+// docs/re/more_outfits.md). Patches nothing when it is off at start. Call after InstallSlot42.
+void InstallExtraOutfits();
+// Coloured auras around a player in the evolved outfit ([Quality] evolved_aura, live; evolved_aura.cpp,
+// docs/re/renbu_musou.md 3.3, docs/re/evolved_glow.md). Call after InstallRenbuMusou, which checks the same table entries.
+void InstallEvolvedAura();
+// Keeps the names and life bars above units on screen ([Display] keep_life_bars, live; life_bars.cpp).
+void InstallLifeBars();
+// True king horses: speed 600, gold card, the record itself (king_horses.cpp, docs/re/king_horses.md).
+void InstallKingHorses();
+// The end of a won battle: logs what it was like and adds rewards to the game's drop lists (challenges.cpp).
+void InstallChallenges();
+// Once a frame, with BattleScreenState: what the rules of the challenges need to know from the battle itself.
+void ChallengesFrame(int battle_screen);
+// Tests of planned features ([Tests], all off by default; only the horse and the weapon of test_true_horse and test_mythic_weapon, in challenges.cpp, are saved).
+// Each part checks its own bytes and logs one line; the settings are read live unless game.h says otherwise.
+void InstallFeatureTests();       // feature_tests.cpp: calls the one below
+void InstallTestOrochi();         // test_orochi.cpp, docs/re/import_orochi.md; read at start
 // Musou-full glow, Tome enraged aura, Renbu hold ([Quality] musou_glow, tome_aura,
 // [Gameplay] renbu_mode; renbu_musou.cpp, docs/re/renbu_musou.md); live.
 void InstallRenbuMusou();

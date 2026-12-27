@@ -1144,3 +1144,13 @@ If something is wrong, the quickest split is `hfr_interp=2` (camera only), then 
 - The other crowd palette sites (7.4) still draw at 60: impostor / far LOD soldiers may judder.
 - "Match the display" reads the primary display.
 - A hand-set `high_refresh` of 61-89 runs at that rate, but the menu list shows it as "60 fps".
+
+## 12. A freeze of six seconds (2026-12-26) [seen once, cause outside the game]
+
+Ru Xu Kou, HDR on, high refresh: at 04:35:57 two calls of `Present` in a row took 3,000.3 and 3,001.1 ms, about a third of it on the processor, a third call 241 ms; then everything ran as before. The two frames before them already waited 4 and 8 ms in `Present`.
+
+- **Not the game's side:** update and render took their usual 2 and 3 ms, the GPU reached the end of the D3D9 frame as usual, no hand-off timed out.
+- **Not the display:** it went on at 119 refreshes a second.
+- **Not our code or RenoDX:** neither has a limit of 3 s on that path. Windows logged nothing.
+- So Windows (DXGI, the compositor) or the driver held the picture back until a limit ran out, twice. The lines of the aura that follow each time are a result of the gap, not its cause.
+- `pacing.cpp` now writes a line for every `Present` of a second or more, at every `frame_stats` level above 0, with the window that has the focus.

@@ -48,6 +48,7 @@
 #include "core/log.h"
 #include "core/pacing.h"
 #include "game/game.h"
+#include "game/movesets.h"
 #include "gfx/texture_replace_core.h"
 
 namespace dw6::gfx::texreplace {
@@ -84,17 +85,18 @@ std::vector<uint8_t> g_gate;                     // per file: the setting that s
 bool g_gave_up = false;                          // index empty or hooks failed: no lazy install from Present
 
 // Which setting serves a file: the folder it was found in.
-enum Gate : uint8_t { kGateGeneral, kGateRenbu };
+enum Gate : uint8_t { kGateGeneral, kGateRenbu, kGateSet };  // kGateSet: an active moveset set, always on
 
 // Live: is a replacement from this folder bound now?
 bool GateOn(uint8_t gate) {
   const DW6OV_Settings& s = config::Get();
-  return gate == kGateRenbu ? s.renbu_aura == 2 : s.texture_replace != 0;
+  return gate == kGateSet || (gate == kGateRenbu ? s.renbu_aura == 2 : s.texture_replace != 0);
 }
 
 bool Wanted() {
   const DW6OV_Settings& s = config::Get();
-  return s.texture_replace != 0 || s.renbu_aura == 2;
+  static const bool s_sets = !game::MovesetTextureFolders().empty();  // read once at the start
+  return s.texture_replace != 0 || s.renbu_aura == 2 || s_sets;
 }
 
 std::atomic<bool> g_active{false};  // texture hooks installed and live
@@ -269,7 +271,8 @@ void BuildIndex(bool general) {
   LARGE_INTEGER f, t0, t1;
   QueryPerformanceFrequency(&f);
   QueryPerformanceCounter(&t0);
-  ScanCounts renbu, all;
+  ScanCounts renbu, all, sets;
+  for (const std::wstring& folder : game::MovesetTextureFolders()) ScanFolder(folder, kGateSet, nullptr, &sets);
   ScanFolder(config::GameDir() + L"mods\\renbu_aura", kGateRenbu, nullptr, &renbu);
   std::vector<std::wstring> alias_files;
   if (general) ScanFolder(config::GameDir() + L"mods\\textures", kGateGeneral, &alias_files, &all);
@@ -293,6 +296,7 @@ void BuildIndex(bool general) {
         });
   }
   QueryPerformanceCounter(&t1);
+  if (sets.files) LOG("texreplace: %u textures of moveset sets", sets.files);
   LOG("texreplace: index %u textures%s + %u aliases (%u without their dds, %d malformed lines, %u bad names, %u "
       "duplicates) + %u renbu_aura, %zu size/format classes, %.1f ms",
       all.files, general ? "" : " (texture_replace off: mods\\textures not scanned)", aliases, unresolved, malformed,

@@ -78,7 +78,7 @@ The E8 call at 0x006231C1 is redirected to `Hook_Quad`, a `__fastcall` with the 
 - **Shaders.** `src/gfx/shaders/movie_fsr.hlsl` holds the FP32 FSR 1 algorithms from `ffx_fsr1.h` (MIT, header kept), compiled by fxc at build time. PSEasu takes about 399 ps_3_0 slots (24 texture, 375 arithmetic); PSRcas about 91.
 - **HDR.** The texels are 8-bit and gamma-encoded, with 1.0 = SDR white. That is the space FSR 1 expects and the space the HDR proxy decodes. Both passes saturate, so on the add-on's FP16 target the movie gets the stock values and SDR brightness.
 - **Failures.** Any failure returns to the stock quad. A shader setup failure disables the filter until restart. The offscreen target and state block are released in `OnBeforeReset`.
-- **Settings** (live): `movie_filter` (0 bilinear, 1 FSR 1, default 1) and `movie_sharpness` (0-1, default 0.25), in `[Quality]`. They appear in the in-game overlay (Image Quality) and in the add-on page.
+- **Settings** (live): `movie_filter` (0 bilinear, 1 FSR 1, default 1) and `movie_sharpness` (0-1, default 0.25), in `[Quality]`. They appear in the in-game overlay (Graphics) and in the add-on page.
 
 ## 4. Verification
 

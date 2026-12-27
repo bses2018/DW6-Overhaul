@@ -15,6 +15,7 @@ namespace {
 
 std::atomic<int> g_reports{0};
 constexpr int kMaxReports = 8;
+constexpr unsigned kFlushMs = 2000;
 
 // "DW6_WIN.exe+0x2AB39" style name for an address, or "" if it is in no module.
 void Describe(uintptr_t addr, char* out, size_t n) {
@@ -60,8 +61,11 @@ LONG CALLBACK Handler(EXCEPTION_POINTERS* ep) {
   } else {
     LOG("crash: %08X at %08X %s, first-chance", code, c->Eip, where);
   }
+  // The process may end at any moment from here: write each part at once.
+  log::Flush(kFlushMs);
   LOG("crash: eax=%08X ebx=%08X ecx=%08X edx=%08X esi=%08X edi=%08X ebp=%08X esp=%08X", c->Eax, c->Ebx, c->Ecx,
       c->Edx, c->Esi, c->Edi, c->Ebp, c->Esp);
+  log::Flush(kFlushMs);
 
   // Stack scan: any dword that points into executable image memory is a
   // candidate return address (no unwinding; the game has no frame pointers).
@@ -76,6 +80,7 @@ LONG CALLBACK Handler(EXCEPTION_POINTERS* ep) {
     LOG("crash:   [esp+%03X] %08X %s", i * 4, static_cast<unsigned>(v), where);
     ++found;
   }
+  log::Flush(kFlushMs);
   return EXCEPTION_CONTINUE_SEARCH;
 }
 

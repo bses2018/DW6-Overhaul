@@ -39,7 +39,7 @@ Today the `mods\` content comes from about 25 scripts, run by hand in a document
 Dependencies:
 - An embeddable Python (stdlib only, so no pip). Pin one version: the animation and terrain fits use float maths.
 - ffmpeg, for voices, BGM and movies. Pin one build: the Vorbis and WMV encodes are only byte-stable on the same build. Done: the release bundles a pinned static LGPL build as `bin\ffmpeg.exe` (installer_pipeline.md §8.6), so the player never provides it; the manifest's `encoder` sizes are checked as notes.
-- realesrgan-ncnn-vulkan (MIT), only for local upscaling, and a prebuilt `dw6tex.exe`.
+- realesrgan-ncnn-vulkan (MIT), only for local upscaling: downloaded by the launcher from the release page of its makers, pinned and checked (`mgr_hd.py`), never part of our zip. The texture tool (`dw6tex.cpp`) is built into the launcher since 2.0, so there is no small exe of ours for it any more.
 - The fonts the UI text is drawn with (Courgette, Varela Round, Ink Free, Segoe Print, Verdana, Palatino Linotype). Courgette and Varela Round ship in `tools/fonts` (§6.9); the other four come with Windows.
 
 **Status (2026-12-20, phase 1):** details in [installer_pipeline.md](installer_pipeline.md).
@@ -59,8 +59,8 @@ Dependencies:
   - the installed PS2-art UI banks are the Real-ESRGAN variants; the briefing grounds are Lanczos x4 since 2026-12-20 (the first ESRGAN set was upscaled from malformed PNGs, ps2_maps.md §10.6; redo from `brief/in_fixed/`). **Author decision:** a GPU-less local build makes CPU variants, so either ship those or take the hi-res files from the texture pack;
   - two installed S26 briefing files are stale (the `extracted/port` copies are right).
 - **Phase 2 (2026-12-21):**
-  - Done: the tkinter manager with a command-line mode (installer_pipeline.md §8); the Python movie converter and the convert maps from the ELF; the Japanese voice extraction from the player's own folder.
-  - Open: an end-to-end PS2 run on this machine, a cold-cache run, a clean-machine test, the briefing and movie GPU steps. The release zip (embeddable Python with Tk) is built by `tools/release/make_release.py` (installer_pipeline.md §8.6); an install from it is not tested yet.
+  - Done: the manager with a command-line mode (installer_pipeline.md §8); the Python movie converter and the convert maps from the ELF; the Japanese voice extraction from the player's own folder.
+  - Open: an end-to-end PS2 run on this machine, a cold-cache run, a clean-machine test, the briefing and movie GPU steps. The release zip (embeddable Python) is built by `tools/release/make_release.py` (installer_pipeline.md §8.6); an install from it is not tested yet.
 
 ## 4. High-resolution textures
 
@@ -70,27 +70,27 @@ Two options:
 
 Offer (a) by default, and (b) only if the author decides to host one.
 
-## 5. Installer / manager (built: `tools/manager/`)
+## 5. Installer / manager (built: `launcher/` and `tools/manager/`)
 
-- **Form:** Python + tkinter (§6.2), standard library only; `dw6manager.py` opens the window, or runs headless with `check`, `plan`, `install`, `uninstall`, `status`. It:
+- **Form (since December 2026):** the launcher (`launcher/`, C++, docs/launcher.md) is the window. It runs `tools/manager/dw6manager.py` (Python, standard library only), which also works alone with `check`, `plan`, `install`, `mods`, `uninstall`, `status`. The earlier tkinter window is gone. It:
   1. asks for the inputs (§2) and checks them; each shows OK or why not;
   2. shows the components with a description each. Those whose inputs are missing are greyed out with the reason (the PS2 ones until a valid PS2 disc is given). Ticking one ticks what it requires: core, HDR add-on, Large Address Aware, PS2 content, PS2 voices, PS2 music, Japanese voices, 360 movies, PS2 movies, textures from a pack, textures made locally;
   3. runs `build_all` into a staging folder (`<game>\dw6overhaul_install\staging\mods`, work in `...\work`) with progress and the log, then copies the result, the DLL and the add-on into the game, backing up every file it replaces and recording everything in `<game>\dw6overhaul_install\install.json`;
   4. **updates** by running the same install again (build_all skips up-to-date steps; unchanged files are not copied again) and **uninstalls** everything or single components (files removed, originals restored, ini keys restored, LAA flag cleared if it set it; saves kept).
 - **In-game settings** stay in the existing overlay and add-on tab. The manager writes only the ini keys a data component needs to be read (`ps2_content=3`, `ps2_maps=2`, `texture_replace=1`) and restores them on uninstall.
 - **Texture pack:** the format (one or more `.zip`/`.7z`/folder parts, each with `dw6pack.json` and `mods/...`) and the PS2 tag are in installer_pipeline.md §8.3; `tools/manager/make_pack.py` writes it from an installed `mods\`.
-- **Distribution:** a release zip with the manager, `bin\` (the DLL, the add-on, ffmpeg), an embeddable Python with Tk, the tools and the hash list: `tools/release/make_release.py` builds and self-tests it (installer_pipeline.md §8.6). `dw6tex.exe` is a separate download next to the zip (since 1.0.1, see Antivirus below). Checking for updates against the GitHub releases API is not built.
-- **Antivirus:** VirusTotal on the 1.0.0 zip: 1 of 66 engines on the zip (Trojan.Win32.Save.a), from the files inside it: `dw6tex.exe` 3 of 69, the add-on 1 of 70, `dinput8.dll` 0 of 69, ffmpeg 0 of 67. Nexus Mods quarantined the 1.0.0 file over the VirusTotal result (its notice gives no reason; it links the report). For 1.0.1, `dw6tex.exe` left the zip, and `make_release` stamps a version resource (`tools/release/versioninfo.py`) into the DLL, the add-on and `dw6tex.exe`: unlabelled, unsigned binaries are what machine-learning engines score highest. Converting the DLL to an .asi for a third-party ASI loader would not help: the DLL was the clean file. Still open: false-positive reports to the engines that flag a new zip, a manual review on Nexus, code signing.
+- **Distribution:** a release zip with the manager, `bin\` (the DLL, the add-on, ffmpeg), the launcher with its source, an embeddable Python, the tools and the hash list: `tools/release/make_release.py` builds and self-tests it (installer_pipeline.md §8.6). `dw6tex.exe` is no download any more (since 1.1.0, see Antivirus below); only a developer builds it. Checking for updates against the GitHub releases API is not built.
+- **Antivirus:** (`dw6tex.exe` was taken off the 1.1.0 release: 11 of 70 engines, a false positive.) VirusTotal on the 1.0.0 zip: 1 of 66 engines on the zip (Trojan.Win32.Save.a), from the files inside it: `dw6tex.exe` 3 of 69, the add-on 1 of 70, `dinput8.dll` 0 of 69, ffmpeg 0 of 67. Nexus Mods quarantined the 1.0.0 file over the VirusTotal result (its notice gives no reason; it links the report). For 1.0.1, `dw6tex.exe` left the zip, and `make_release` stamps a version resource (`tools/release/versioninfo.py`) into the DLL and the add-on (the launcher too since it exists): unlabelled, unsigned binaries are what machine-learning engines score highest. Converting the DLL to an .asi for a third-party ASI loader would not help: the DLL was the clean file. Still open: false-positive reports to the engines that flag a new zip, a manual review on Nexus, code signing.
 
 ## 6. Decisions (author, 2026-12-20)
 
 1. **Textures:** both. Local generation is the default; a prebuilt pack is also offered as a download (split into parts under 2 GB, by category).
-2. **Manager:** Python + tkinter on the embeddable Python.
+2. **Manager:** Python on the embeddable Python. Its tkinter window was replaced by the launcher (author, 2026-12-25), the only GPL part: a program of its own that ships with its source.
 3. **360 ISO:** optional. With it the player gets the 720p PC movies; without it the PC movies stay stock and only the PS2 movies are converted.
 4. **Hosting (2026-12-21):** a public GitHub repository with Releases (the manager zip, the DLL, the add-on) and a Nexus Mods page that links to it and hosts the texture pack in parts under 2 GB.
    - **Licence:** MIT for the overhaul's own code, tools and docs (`LICENSE`), like RenoDX and DW6_ARFix. Third-party parts keep theirs (THIRD_PARTY_NOTICES.md).
    - **History:** the public repository starts from a fresh single commit of the release tree; the full development history stays in the private repository.
-   - **Private files:** `docs/TODO.md` (the author's test log) is left out of the public repository and the release zip (`make_release.py` `PRIVATE`); it stays in the private repository only (author, 2026-12-22).
+   - **Private files:** `docs/TODO.md` (the author's test log), `docs/release_notes_draft.md` and `docs/release_checklist.md` are left out of the public repository and the release zip (`make_release.py` `PRIVATE`); they stay in the private repository only (author, 2026-12-22).
    - **Credit:** "DW6 Overhaul" only, no personal name (as the commits).
 5. **Upscaled PS2 art** (`btl25-29_e.lzp`, `camp_e`, `chara*`, `narration/chara*`, `stsel_e.lzp`, the five `*-BriefingGround.g1t`, `textures/9871ba54`): part of the hi-res texture option, so they come from the local GPU run (`build_all --allow-gpu`) or the texture pack. Without that option the installer keeps the plain CPU builds.
 6. **Manager form (2026-12-21):** a mod manager. Each component can be installed on its own (with what it requires). A downloaded texture pack is pointed at and installed. The PS2 content stays locked without a PS2 disc.

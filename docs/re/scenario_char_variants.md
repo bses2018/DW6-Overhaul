@@ -155,7 +155,7 @@ All gates are `[50, *, 22, *]`. Event numbers are PS2 → merged PC.
 | 39 | 37 | else-branch | Lu Bu leaves his base: "Hmph… He has left his camp unguarded…" (03686), "Assault the enemy main camp…" (03687) |
 | 40 | 38 | condA child | `AND([50,1,22,0])`: the PC "camp taken" event is skipped for Cao Pi… |
 | 41 | **57** | new | …and replaced by "The enemy's main camp has fallen…" (03688) and "Everyone, focus on Lu Bu…" (03689) |
-| 42 | 39 | condB child | `AND([0,0,57,0])`: Lu Bu's "You think that is going to stop me?!" also waits for Cao Pi's event 57 |
+| 42 | 39 | condB child | `AND([0,0,57,0])`: Lu Bu's "You think that…" also waits for Cao Pi's event 57 |
 | 43 | 40 | condA child | Lu Bu's "Diao Chan!" rage event is skipped for Cao Pi |
 | 45 | 42 | condA child | "Lu Bu has been defeated! Victory is ours!" (Xiahou Dun) is skipped for Cao Pi… |
 | 46 | **58** | new | …and replaced by "Lu Bu… in the end, all your bluster was nothing more than the empty yapping of a foolish dog." (03690) |
@@ -275,7 +275,7 @@ Every MANUAL item was settled by a general rule of the tool or by the per-scenar
 
 | Scn | Before | Resolution |
 |---|---|---|
-| 16 | 17 MANUAL | Slot override 25 → 22. PS2 28/29/32/56 unpaired → new 172/173/174/177; also new 175 (PS2 33), 176 (44), 178 (68) and 179 (121). Anchors PS2 54 → PC 98, 64 → 122. Forced pair PS2 69 ↔ PC 117: else-branch, so Zhuge Liang stays for Yue Ying. Hand patches: PC 118 + `[50,1,40,0]` (PS2 69); PC 99 + `[50,1,40,0]` (no "Anyone who is free, go to the altar" for Yue Ying, PS2 55); PC 76 trigger OR + "Yue Ying reaches the altar" (PS2 48 springs the ambush). Decided "keep PC": PS2 71, the Huang Gai stop/go loop, which the PC runs as PC 124/125; for Ling Tong, PS2 68 (new 178) orders Huang Gai. |
+| 16 | 17 MANUAL | Slot override 25 → 22. PS2 28/29/32/56 unpaired → new 172/173/174/177; also new 175 (PS2 33), 176 (44), 178 (68) and 179 (121). Anchors PS2 54 → PC 98, 64 → 122. Forced pair PS2 69 ↔ PC 117: else-branch, so Zhuge Liang stays for Yue Ying. Hand patches: PC 118 + `[50,1,40,0]` (PS2 69); PC 99 + `[50,1,40,0]` (no call to the altar for Yue Ying, PS2 55); PC 76 trigger OR + "Yue Ying reaches the altar" (PS2 48 springs the ambush). Decided "keep PC": PS2 71, the Huang Gai stop/go loop, which the PC runs as PC 124/125; for Ling Tong, PS2 68 (new 178) orders Huang Gai. |
 | 19 | 2 | PC 30/31 condA = PS2 (Ling Tong's gate inside an OR). |
 | 23 | 7 | PC 46 condA = PS2; PC 53: condB = Ling Tong gate, actA = PS2, actB = PC actA. PS2 39 chained; slot 28 (Zhuge Jin) copied hidden. Decided: the PS2 changed PC 53's other branch for everyone; that is kept as PC (Taishi Ci sees the PC branch). |
 | 27 | 4 | PC 15/16 condA = PS2; PC 22 + `[50,1,30,0]` (skipped for Ma Chao). Decided: the PS2 replaced PC 22's Liu Bei lines with `[50,0]` for everyone; kept as PC (Yue Ying hears the PC lines). |
@@ -376,7 +376,7 @@ Setup: copy `extracted/port/scenario/merge_03.bin` to `DW6 PC\mods\scenario\03sn
 5. **Hand-merged rows (§3.4).** For each one, run a control with another character first. Expect the PC battle unchanged.
    - **34 Ma Chao / 29 Ling Tong (KO ladder, §4.1).** After the 630 event's line, defeat 1, 2 and 3 officers. Expect PS2 35/36/37 (34) or PS2 79 (29) to fire at exactly those counts. Repeat once after defeating some officers before the 630 event fires, to check that the baseline is relative.
    - **33 Ling Tong.** Is Sha Moke absent at the start? Does he appear with "More Shu Forces have come out of hiding!" (event 104)? Does event 105 follow?
-   - **16 Yue Ying.** Does Zhuge Liang stay (PC 117 else-branch, 118 gate)? Is "Anyone who is free, go to the altar" absent? Does reaching the altar spring the ambush (PC 76)? **16 Ling Tong:** Huang Gai's orders (new 178).
+   - **16 Yue Ying.** Does Zhuge Liang stay (PC 117 else-branch, 118 gate)? Is the call to the altar absent? Does reaching the altar spring the ambush (PC 76)? **16 Ling Tong:** Huang Gai's orders (new 178).
    - **29 Ling Tong.** Is Lu Meng with the player from the start and not spawned again (PC 91)? **29 Taishi Ci:** the duels (new 134-137), and the Chen Zhen/Wu Lan slot (26).
    - **19, 23, 27, 36, 44.** The character's start lines and the patched triggers listed in §3.4. **27 Yue Ying:** she hears the PC Liu Bei lines of PC 22, Ma Chao does not.
 6. **Size risks.** 14 has 194 events, 16 has 180 and 29 has 155. 194 is above any shipped file (191), so watch for missing late events in 14. Some string sections are larger than in any shipped PC file: sec 6 in 16 has 3,541 bytes (PC max 3,476); sec 8 in 14/16/29/33/44 has 2,733/3,145/3,195/2,944/2,907 bytes (PC max 2,688). The counts stay ≤ 128 and `check_port.py` passes. No fixed-size buffer for these sections is known, but none was looked for either. Watch for garbled or missing text late in those files.

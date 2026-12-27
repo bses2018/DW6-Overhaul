@@ -1,4 +1,5 @@
-// Code sites of slot42_voice.cpp: what each hook replaces. VOICE_BYTE(va, was, now): one byte of an operand.
+// Code sites of slot42_voice.cpp: what each hook replaces. VOICE_BYTE(va, was, now): one byte of an operand, with
+// Meng Huo alone; one less when there are others.
 #ifdef HOOK
 HOOK(BANKHEAD, 0x0059C821, 6, "\x8B\x43\x08\xC1\xE6\x04")
 HOOK(BANKDATA, 0x0059C891, 7, "\x8B\x43\x08\x8B\x7C\x30\x14")
@@ -18,19 +19,58 @@ HOOK(GROUP5, 0x0057368D, 6, "\x8B\x58\x08\x83\xFB\x2E")
 HOOK(LINE5, 0x00573735, 8, "\x03\x44\x24\x18\x8B\x4C\x24\x14")
 #endif
 #ifdef VOICE_BYTE
-VOICE_BYTE(0x00598B04, 0x35, 0x34)  // units of a battle: load the bank of group 53 too
-VOICE_BYTE(0x0059CF92, 0x06, 0x05)  // the pause between two shouts of soldiers (groups 47-53): not for him
+VOICE_BYTE(0x00598B04, 0x35, 0x34)  // units of a battle: load the bank of group 53 (and 52) too
+VOICE_BYTE(0x0059CF92, 0x06, 0x05)  // the pause between two shouts of soldiers (groups 47-53): not for them
 VOICE_BYTE(0x0059D014, 0x06, 0x05)
-VOICE_BYTE(0x0059B4EB, 0x0C, 0x0B)  // random pitch and volume (groups 41-53): not for him
+VOICE_BYTE(0x0059B4EB, 0x0C, 0x0B)  // random pitch and volume (groups 41-53): not for them
 #endif
 #ifdef VOICE_CUES
 VOICE_CUE_TABLE(0x00599871)
 VOICE_CUE_TABLE(0x0059E330)
 VOICE_CUE_TABLE(0x0059E389)
 VOICE_CUE_TABLE(0x0059E42D)
-VOICE_CUES(0x00574BF6, 0xF4, 0x101)  // ja
-VOICE_CUES(0x00599862, 0xF4, 0x101)  // ja
-VOICE_CUES(0x0059E321, 0xF5, 0x102)  // jl
-VOICE_CUES(0x0059E380, 0xF4, 0x101)  // ja
-VOICE_CUES(0x0059E424, 0xF4, 0x101)  // ja
+VOICE_CUES(0x00574BF6, 0xF4, 0x104)  // ja
+VOICE_CUES(0x00599862, 0xF4, 0x104)  // ja
+VOICE_CUES(0x0059E321, 0xF5, 0x105)  // jl
+VOICE_CUES(0x0059E380, 0xF4, 0x104)  // ja
+VOICE_CUES(0x0059E424, 0xF4, 0x104)  // ja
+#endif
+// The limits, for officers with a group from 55 on. Each is the operand of a compare.
+#ifdef VOICE_GROUPS
+VOICE_GROUPS(0x0042B0A5, 0x36)  // the groups of a battle's units
+VOICE_GROUPS(0x00598AFA, 0x35)  // ... their banks
+VOICE_GROUPS(0x00598B09, 0x35)
+VOICE_GROUPS(0x00598B89, 0x35)  // the banks of the players' officers
+VOICE_GROUPS(0x0059C9CA, 0x35)  // load a bank
+VOICE_GROUPS(0x00599BD1, 0x36)  // shouts
+VOICE_GROUPS(0x0059E143, 0x35)
+VOICE_GROUPS(0x0059E1E7, 0x35)
+VOICE_GROUPS(0x0059E2B4, 0x36)
+VOICE_GROUPS(0x004F6E36, 0x36)
+VOICE_BANKS(0x0059C22A, 0x43)  // close all banks
+VOICE_BANKS(0x0059C7F8, 0x42)  // load a bank
+VOICE_BANKS(0x0059C940, 0x43)
+VOICE_BANKS(0x0059C9DF, 0x42)
+VOICE_BANKS(0x0059CA18, 0x43)
+VOICE_BANKS(0x0059CA55, 0x42)  // close a bank
+VOICE_BANKS(0x0059CAA5, 0x43)
+VOICE_BANKS(0x0059CAF2, 0x43)
+VOICE_BANKS(0x0059CC70, 0x43)  // bank and place of a sound
+VOICE_BANKS(0x0059CD77, 0x42)
+VOICE_SOUNDS(0x0059CB99, 0x53D)  // bank and place of a sound
+VOICE_SOUNDS(0x0059CCC1, 0x53E)  // its range
+VOICE_SOUNDS(0x0059D390, 0x53E)  // fade out all but the shouts
+VOICE_SOUNDS(0x0059D3DD, 0x53E)
+VOICE_SOUNDS(0x0059D42A, 0x53E)
+VOICE_SOUNDS(0x0059D475, 0x53E)
+VOICE_SOUNDS(0x0059DFC1, 0x53D)  // sound -> place
+VOICE_SOUNDS(0x0059DFF1, 0x53D)  // sound -> group
+VOICE_SOUNDS(0x0059E1A2, 0x53E)  // shouts
+VOICE_SOUNDS(0x0059E23B, 0x53E)
+VOICE_SOUNDS(0x0059CBBB, 0x401)  // the same limit as a distance from 0x13C
+VOICE_SOUNDS(0x0059CCE3, 0x401)
+VOICE_SOUNDS(0x0059CDE3, 0x401)
+VOICE_SOUNDS(0x0059CDFD, 0x401)
+VOICE_SOUNDS(0x0059DFCF, 0x401)
+VOICE_SOUNDS(0x0059DFFF, 0x401)
 #endif

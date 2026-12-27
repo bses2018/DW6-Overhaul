@@ -133,8 +133,8 @@ def convert_g1fx_0017_to_0016(ps3_blob: bytes) -> bytes:
     return hdr + b"".join(sub_outs)
 
 
-def validate_pc_xf1g_strict(xf_blob: bytes, label: str = "", max_tex_count: int = 125) -> dict:
-    """Strictly validate a PC XF1G6100 blob."""
+def validate_pc_xf1g_strict(xf_blob: bytes, label: str = "", max_tex_count: int = 125, last_op: int = 15) -> dict:
+    """Strictly validate a PC XF1G6100 blob.  15 of the stock effects also have the op key 16: last_op=16."""
     if len(xf_blob) < 20:
         raise ValueError(f"{label}: XF1G too small ({len(xf_blob)} B)")
     magic, ver, total_sz, n_sub = struct.unpack_from("<4s4sII", xf_blob, 0)
@@ -186,7 +186,7 @@ def validate_pc_xf1g_strict(xf_blob: bytes, label: str = "", max_tex_count: int 
                         raise ValueError(f"{label}: sub[{k}].eff[{ei}].C[{ci}] bad npar={npar}")
                     for j in range(npar):
                         pk, pv = struct.unpack_from("<2h", sub, par + 4 + j * 4)
-                        if not (0 <= pk <= 15):
+                        if not (0 <= pk <= last_op):
                             raise ValueError(f"{label}: sub[{k}].eff[{ei}].C[{ci}] invalid op key ({pk}, {pv})")
                         if pk == 1 and pv == 2 and ints[20] < 0:
                             raise ValueError(f"{label}: sub[{k}].eff[{ei}].C[{ci}] op (1,2) invalid")

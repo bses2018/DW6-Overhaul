@@ -133,23 +133,6 @@ __declspec(naked) void __fastcall CallApplyTargets(uintptr_t) {
   }
 }
 
-// Everything the engine has queued goes to the device. False while the engine cannot draw (device
-// lost, or inside a 2D batch: then no pass can start).
-bool SyncEngine() {
-  const uintptr_t ksg = *reinterpret_cast<const uintptr_t*>(kDeviceObject);
-  if (!ksg || !*reinterpret_cast<const uint8_t*>(ksg + 0x92) || *reinterpret_cast<const uint8_t*>(ksg + 0xB4))
-    return false;
-  if (*reinterpret_cast<const uint32_t*>(ksg + 0xC0))
-    reinterpret_cast<void(__fastcall*)(uintptr_t)>(kFlushBatch)(ksg);  // applies the targets first
-  if (*reinterpret_cast<const uint8_t*>(ksg + 0x91)) CallApplyTargets(ksg);
-  return true;
-}
-
-IDirect3DDevice9* EngineDevice() {
-  const uintptr_t ksg = *reinterpret_cast<const uintptr_t*>(kDeviceObject);
-  return ksg ? *reinterpret_cast<IDirect3DDevice9* const*>(ksg + 0xF8) : nullptr;
-}
-
 void BackBufferSize(IDirect3DDevice9* dev) {
   IDirect3DSurface9* bb = nullptr;
   if (FAILED(dev->GetBackBuffer(0, 0, D3DBACKBUFFER_TYPE_MONO, &bb)) || !bb) return;
@@ -257,8 +240,7 @@ void Install(IDirect3DDevice9* dev) {
   const bool ok =
       game::IsSupportedBuild() && hooks::Matches(kDrawScene, kDrawSceneBytes, std::size(kDrawSceneBytes)) &&
       hooks::Matches(kDrawIcons, kDrawIconsBytes, std::size(kDrawIconsBytes)) &&
-      hooks::Matches(kApplyTargets, kApplyTargetsBytes, std::size(kApplyTargetsBytes)) &&
-      hooks::Matches(kFlushBatch, kFlushBatchBytes, std::size(kFlushBatchBytes)) &&
+      EngineIsKnown() &&
       hooks::DetourVtable(dev, kDev_SetRenderTarget, &Hook_SetRenderTarget,
                           reinterpret_cast<void**>(&g_core.api.SetRenderTarget), "IDirect3DDevice9::SetRenderTarget") &&
       hooks::DetourVtable(dev, kDev_SetDepthStencilSurface, &Hook_SetDepthStencilSurface,
@@ -308,6 +290,30 @@ void Report() {
 }
 
 }  // namespace
+
+// Everything the engine has queued goes to the device. False while the engine cannot draw (device
+// lost, or inside a 2D batch: then no pass can start).
+bool SyncEngine() {
+  const uintptr_t ksg = *reinterpret_cast<const uintptr_t*>(kDeviceObject);
+  if (!ksg || !*reinterpret_cast<const uint8_t*>(ksg + 0x92) || *reinterpret_cast<const uint8_t*>(ksg + 0xB4))
+    return false;
+  if (*reinterpret_cast<const uint32_t*>(ksg + 0xC0))
+    reinterpret_cast<void(__fastcall*)(uintptr_t)>(kFlushBatch)(ksg);  // applies the targets first
+  if (*reinterpret_cast<const uint8_t*>(ksg + 0x91)) CallApplyTargets(ksg);
+  return true;
+}
+
+IDirect3DDevice9* EngineDevice() {
+  const uintptr_t ksg = *reinterpret_cast<const uintptr_t*>(kDeviceObject);
+  return ksg ? *reinterpret_cast<IDirect3DDevice9* const*>(ksg + 0xF8) : nullptr;
+}
+
+bool EngineIsKnown() {
+  static const bool known = game::IsSupportedBuild() &&
+                            hooks::Matches(kApplyTargets, kApplyTargetsBytes, std::size(kApplyTargetsBytes)) &&
+                            hooks::Matches(kFlushBatch, kFlushBatchBytes, std::size(kFlushBatchBytes));
+  return known;
+}
 
 void OnPresent(IDirect3DDevice9* dev) {
   const uint32_t want = Wanted();

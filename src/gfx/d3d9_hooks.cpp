@@ -29,6 +29,7 @@
 #include "gfx/movie_filter.h"
 #include "gfx/post_aa.h"
 #include "gfx/prompt_glyphs.h"
+#include "gfx/aura_glow.h"
 #include "gfx/scene_msaa.h"
 #include "gfx/texture_replace.h"
 
@@ -499,9 +500,11 @@ HRESULT STDMETHODCALLTYPE Hook_Present(IDirect3DDevice9* dev, const RECT* src, c
     pacing::Scope timed(pacing::kHookWork);  // our own work between the limiter and the real Present
     post_aa::OnPresent();
     scene_msaa::OnPresent(dev);
+    aura_glow::OnPresent(dev);
     texreplace::OnPresent(dev);
     debug::OnPresent(dev);
     prompts::OnPresent(g_game_hwnd);
+    game::ChallengesFrame(game::BattleScreenState(nullptr));
     overlay::OnPresent(dev, g_game_hwnd);
   }
   gpu::FrameEnd();
@@ -549,6 +552,7 @@ HRESULT STDMETHODCALLTYPE Hook_Reset(IDirect3DDevice9* dev, D3DPRESENT_PARAMETER
   overlay::OnBeforeReset();
   post_aa::OnBeforeReset();
   scene_msaa::OnBeforeReset();
+  aura_glow::OnBeforeReset();
   movie_filter::OnBeforeReset();
   texreplace::OnBeforeReset();
   HRESULT hr = o_Reset(dev, pp);

@@ -27,6 +27,9 @@ dw6pack.json:
                 "size": 1398256, "sha256": "...",
                 "ps2": false}, ...]}                            true: made from the PS2 disc's data
 
+An add-on is a pack of its own with the same id and only the files that are new or larger. Both can lie in one folder, or go in one
+after the other in any order: the larger version of a picture stays (Manager._copy).
+
 "ps2": true files are installed only when the player has given a valid PS2 disc and installs the PS2 content
 (the PS2 lock). Paths must stay under the known folders (ALLOWED), with no "..", drive or absolute parts.
 tools/manager/make_pack.py writes packs in this format. Standard library only.
